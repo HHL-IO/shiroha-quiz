@@ -1,0 +1,103 @@
+package com.yiqiu.shirohaquiz.state
+
+import android.content.Context
+import com.yiqiu.shirohaquiz.importer.model.Option
+import com.yiqiu.shirohaquiz.importer.model.Question
+import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class PracticeActionsTest {
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("shiroha_quiz_native", Context.MODE_PRIVATE).edit().clear().commit()
+        QuizRepository.init(context)
+        val q1 = Question("q1", "1", QuestionType.SINGLE, "题1", listOf(Option("A", "对"), Option("B", "错")), listOf("A"))
+        val q2 = Question("q2", "2", QuestionType.SINGLE, "题2", listOf(Option("A", "对"), Option("B", "错")), listOf("A"))
+        QuizRepository.banks.clear()
+        QuizRepository.banks.add(QuizBank("b1", "测试库", listOf(q1, q2), practicedIds = setOf("q1")))
+        QuizRepository.wrongBook.clear()
+        QuizRepository.favoriteQuestions.clear()
+        QuizRepository.selectBanks(listOf("b1"))
+    }
+
+    @Test
+    fun hapticFeedbackPreference_defaultsTrueAndPersists() {
+        assertTrue(QuizRepository.practiceHapticFeedbackEnabled)
+        QuizRepository.setPracticeHapticFeedbackEnabled(context, false)
+        assertFalse(QuizRepository.practiceHapticFeedbackEnabled)
+        QuizRepository.init(context)
+        assertFalse(QuizRepository.practiceHapticFeedbackEnabled)
+    }
+
+    @Test
+    fun undoCurrentPracticeSubmission_rollsBackNewWrongEntry() {
+        assertTrue(QuizRepository.startPracticeSession(2, setOf(QuestionType.SINGLE), randomize = false))
+        QuizRepository.toggleAnswer("B", multiple = false)
+        val result = QuizRepository.submitPracticeQuestion()
+        assertFalse(result!!.correct)
+        assertEquals(1, QuizRepository.wrongBook.size)
+
+        assertTrue(QuizRepository.undoCurrentPracticeSubmission(context))
+        assertNull(QuizRepository.practiceLastResult)
+        assertTrue(QuizRepository.selectedAnswer.isEmpty())
+        assertTrue("Newly added wrong entry must be rolled back on undo", QuizRepository.wrongBook.isEmpty())
+    }
+
+    @Test
+    fun undoCurrentPracticeSubmission_restoresPriorWrongEntry() {
+        val q1 = QuizRepository.banks.single().questions.first()
+        QuizRepository.wrongBook.add(
+            WrongQuestionEntry("b1", "测试库", q1, listOf("B"), "练习", 100L, wrongCount = 2, streakCorrectCount = 1, status = WrongStatus.REVIEWING.label)
+        )
+        assertTrue(QuizRepository.startWrongBookPractice(QuizRepository.wrongBook.toList(), includeMastered = true))
+        assertTrue(QuizRepository.practiceIsWrongBookSession)
+        QuizRepository.toggleAnswer("B", multiple = false)
+        QuizRepository.submitPracticeQuestion()
+        assertEquals(3, QuizRepository.wrongBook.single().wrongCount)
+
+        assertTrue(QuizRepository.undoCurrentPracticeSubmission(context))
+        assertEquals(2, QuizRepository.wrongBook.single().wrongCount)
+        assertEquals(1, QuizRepository.wrongBook.single().streakCorrectCount)
+    }
+
+    @Test
+    fun removeCurrentPracticeQuestionFromWrongBook_removesAndMarksCorrect() {
+        val q1 = QuizRepository.banks.single().questions.first()
+        QuizRepository.wrongBook.add(WrongQuestionEntry("b1", "测试库", q1, listOf("B"), "练习", 100L, wrongCount = 2))
+        assertTrue(QuizRepository.startWrongBookPractice(QuizRepository.wrongBook.toList()))
+        QuizRepository.toggleAnswer("B", multiple = false)
+        QuizRepository.submitPracticeQuestion()
+
+        assertTrue(QuizRepository.removeCurrentPracticeQuestionFromWrongBook(context))
+        assertTrue(QuizRepository.wrongBook.isEmpty())
+        assertTrue(QuizRepository.practiceLastResult!!.correct)
+    }
+
+    @Test
+    fun deleteCurrentPracticeQuestion_removesFromBankWrongBookAndSession() {
+        val q1 = QuizRepository.banks.single().questions.first()
+        QuizRepository.wrongBook.add(WrongQuestionEntry("b1", "测试库", q1, listOf("B"), "练习", 100L))
+        QuizRepository.favoriteQuestions.add(FavoriteQuestionEntry("b1", "测试库", q1, 100L))
+        assertTrue(QuizRepository.startPracticeSession(2, setOf(QuestionType.SINGLE), randomize = false))
+
+        assertTrue(QuizRepository.deleteCurrentPracticeQuestion(context))
+        assertEquals(listOf("q2"), QuizRepository.banks.single().questions.map { it.id })
+        assertTrue(QuizRepository.wrongBook.isEmpty())
+        assertTrue(QuizRepository.favoriteQuestions.isEmpty())
+        assertEquals(listOf("q2"), QuizRepository.practiceQuestions.map { it.id })
+    }
+}

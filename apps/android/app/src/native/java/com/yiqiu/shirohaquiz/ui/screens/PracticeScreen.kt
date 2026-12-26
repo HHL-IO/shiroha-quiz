@@ -139,6 +139,7 @@ import com.yiqiu.shirohaquiz.ui.components.QuizOptionCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionResultStyle
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
 import com.yiqiu.shirohaquiz.ui.components.QuizSessionExitIconButton
+import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
@@ -162,6 +163,9 @@ fun PracticeScreen(
     onChapterSelectionChange: (ChapterPracticeScope?) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     val temporaryBank = QuizRepository.banks.firstOrNull { it.id == temporaryBankId }
     val scopedBank = temporaryBank ?: QuizRepository.currentPracticeScopeBanks().singleOrNull()
     val chapterBank = scopedBank?.takeUnless { temporaryBank == null && QuizRepository.isGroupPracticeScope() }
@@ -444,7 +448,7 @@ fun PracticeScreen(
         configuration.screenWidthDp >= 720 &&
         configuration.screenWidthDp > configuration.screenHeightDp
     val landscapeContentWidthDp = (configuration.screenWidthDp - 88).coerceAtLeast(320).dp
-    val rightPaneWidth = if (isLandscapeTwoPane) (landscapeContentWidthDp * 0.37f).coerceIn(260.dp, 400.dp) else 0.dp
+    val rightPaneWidth = if (isLandscapeTwoPane) (landscapeContentWidthDp * 0.42f).coerceIn(300.dp, 450.dp) else 0.dp
     val showPortraitStickyBar = !isLandscapeTwoPane && isPracticeRunning
     Box(
         modifier = Modifier
@@ -1015,15 +1019,18 @@ fun PracticeScreen(
             practiceQuestions.isNotEmpty() &&
             if (isBatchPractice) QuizRepository.isAllPracticeBatchGroupsSubmitted() else QuizRepository.practiceAnsweredCount() >= practiceQuestions.size
         val canShowSingleQuestionAiAnalysis = question.type != QuestionType.CLOZE && QuizRepository.aiSingleQuestionAnalysisEnabled && (isReciteMode || effectiveResult != null)
-        val singleQuestionAiSession = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+        val singleQuestionAiSession = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
+            ?: SingleQuestionAiSessionState()
         var showSingleQuestionAiReanalyzeConfirm by remember(currentSessionKey) { mutableStateOf(false) }
         var showSingleQuestionAiSaveConfirm by remember(currentSessionKey) { mutableStateOf(false) }
         val updateSingleQuestionAiSession: ((SingleQuestionAiSessionState) -> SingleQuestionAiSessionState) -> Unit = { transform ->
-            val currentState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
-            singleQuestionAiSessions[currentSessionKey] = transform(currentState)
+            val currentState = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
+                ?: SingleQuestionAiSessionState()
+            QuizRepository.practiceAiDraftCache[currentSessionKey] = transform(currentState)
         }
         val runSingleQuestionAiAnalysis: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+            val currentAiState = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
+                ?: SingleQuestionAiSessionState()
             if (!QuizRepository.isAiConfigured()) {
                 updateSingleQuestionAiSession { state ->
                     state.copy(error = "请先在 我的 → AI 设置 中填写 API 地址、API Key 和模型名称。")
@@ -1080,7 +1087,8 @@ fun PracticeScreen(
             }
         }
         val sendSingleQuestionAiFollowUp: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+            val currentAiState = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
+                ?: SingleQuestionAiSessionState()
             val followUp = currentAiState.followUpText.trim()
             val currentAnalysis = currentAiState.analysis
             val initialAnalysis = currentAiState.initialAnalysis ?: currentAnalysis
@@ -1164,7 +1172,8 @@ fun PracticeScreen(
             }
         }
         val saveSingleQuestionAiAnalysis: () -> Unit = {
-            val currentAiState = singleQuestionAiSessions[currentSessionKey] ?: SingleQuestionAiSessionState()
+            val currentAiState = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
+                ?: SingleQuestionAiSessionState()
             val analysisDraft = currentAiState.analysis?.analysis.orEmpty().trim()
             val analysisForStorage = practiceAnalysisForStorage(analysisDraft, displayOptions).trim()
             if (analysisDraft.isBlank()) {
@@ -1289,6 +1298,23 @@ fun PracticeScreen(
                             onClick = { QuizRepository.slashCurrentPracticeQuestion(context) }
                         )
                     }
+                    Surface(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .clickable { showDeleteCurrentConfirm = true },
+                        shape = CircleShape,
+                        color = ShirohaColors.StateDangerSoft
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "永久删除此题",
+                                tint = ShirohaColors.StateDanger,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
                 if (stackActions) {
                     Column {
@@ -1315,6 +1341,7 @@ fun PracticeScreen(
             if (question.isMatching) {
                 MatchingPanel(question, displayOptions.map { MatchingChoice(it.originalKey, it.displayKey, it.text) },
                     false, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem"), isReciteMode) { key ->
+                    com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
                     QuizRepository.toggleAnswer(key, false)
                     if (!isBatchPractice && QuizRepository.practiceAutoSubmitEnabled) submitCurrentPracticeQuestion()
                     else if (isBatchBeforeSubmit && QuizRepository.practiceBatchAutoNextEnabled)
@@ -1373,6 +1400,7 @@ fun PracticeScreen(
                             ),
                             onClick = {
                                 if (!isSubmitted && !isReciteMode) {
+                                    com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
                                     val isInstantAutoSubmitQuestion = question.type == QuestionType.SINGLE || question.type == QuestionType.JUDGE
                                     val shouldAutoSubmitInstant = !isBatchPractice &&
                                         QuizRepository.practiceAutoSubmitEnabled &&
@@ -1630,6 +1658,19 @@ fun PracticeScreen(
                 )
             }
 
+            if (showDeleteCurrentConfirm) {
+                ShirohaDangerConfirmDialog(
+                    title = "永久删除此题？",
+                    message = "将从原题库、错题本、收藏夹及学习记录索引中彻底移除这道题，操作不可撤销。",
+                    confirmText = "永久删除",
+                    onDismiss = { showDeleteCurrentConfirm = false },
+                    onConfirm = {
+                        showDeleteCurrentConfirm = false
+                        QuizRepository.deleteCurrentPracticeQuestion(context)
+                    }
+                )
+            }
+
             if (isReciteMode || effectiveResult != null) {
                 val temporaryAiAnswerText = currentTemporaryAiDisplayAnswer.takeIf { it.isNotBlank() }
                 val answerText = temporaryAiAnswerText ?: when (question.type) {
@@ -1655,6 +1696,27 @@ fun PracticeScreen(
                         SubjectiveSubmittedCapsule(
                             label = if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else "已提交作答"
                         )
+                    }
+                    if (!isLandscapeTwoPane) {
+                        Spacer(Modifier.height(8.dp))
+                        PracticePostSubmitActionRow(
+                            canUndo = isSubmitted && !isBatchPractice,
+                            onUndo = {
+                                if (QuizRepository.undoCurrentPracticeSubmission(context)) {
+                                    postSubmitNotice = null
+                                }
+                            },
+                            canRemoveFromWrongBook = QuizRepository.practiceIsWrongBookSession || QuizRepository.isCurrentPracticeQuestionInWrongBook(),
+                            onRemoveFromWrongBook = {
+                                if (QuizRepository.removeCurrentPracticeQuestionFromWrongBook(context)) {
+                                    postSubmitNotice = "已移出错题本并标记为正确"
+                                }
+                            }
+                        )
+                        postSubmitNotice?.let { notice ->
+                            Spacer(Modifier.height(6.dp))
+                            NoticeCard(notice, warning = false)
+                        }
                     }
                     Spacer(Modifier.height(8.dp))
                 }
@@ -1876,6 +1938,19 @@ fun PracticeScreen(
                         answerText = landscapeAnswerText,
                         analysisText = landscapeAnalysisText,
                         canShowAiPanel = canShowSingleQuestionAiAnalysis,
+                        canUndo = isSubmitted && !isReciteMode && !isBatchPractice,
+                        onUndo = {
+                            if (QuizRepository.undoCurrentPracticeSubmission(context)) {
+                                postSubmitNotice = null
+                            }
+                        },
+                        canRemoveFromWrongBook = !isReciteMode && (QuizRepository.practiceIsWrongBookSession || QuizRepository.isCurrentPracticeQuestionInWrongBook()),
+                        onRemoveFromWrongBook = {
+                            if (QuizRepository.removeCurrentPracticeQuestionFromWrongBook(context)) {
+                                postSubmitNotice = "已移出错题本并标记为正确"
+                            }
+                        },
+                        postSubmitNotice = postSubmitNotice,
                         aiSession = singleQuestionAiSession,
                         currentBankAnalysis = practiceAnalysisForDisplay(question.analysis, displayOptions),
                         onAnalyze = {
@@ -1964,6 +2039,11 @@ private data class LandscapePracticePanelData(
     val answerText: String,
     val analysisText: String,
     val canShowAiPanel: Boolean,
+    val canUndo: Boolean,
+    val onUndo: () -> Unit,
+    val canRemoveFromWrongBook: Boolean,
+    val onRemoveFromWrongBook: () -> Unit,
+    val postSubmitNotice: String?,
     val aiSession: SingleQuestionAiSessionState,
     val currentBankAnalysis: String,
     val onAnalyze: () -> Unit,
@@ -2056,6 +2136,19 @@ private fun PracticeLandscapeRightPane(
                         SubjectiveSubmittedCapsule(label = label)
                         Spacer(Modifier.height(8.dp))
                     }
+                }
+                if (panel.canUndo || panel.canRemoveFromWrongBook) {
+                    PracticePostSubmitActionRow(
+                        canUndo = panel.canUndo,
+                        onUndo = panel.onUndo,
+                        canRemoveFromWrongBook = panel.canRemoveFromWrongBook,
+                        onRemoveFromWrongBook = panel.onRemoveFromWrongBook
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                panel.postSubmitNotice?.let { notice ->
+                    NoticeCard(notice, warning = false)
+                    Spacer(Modifier.height(8.dp))
                 }
                 NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
                 Spacer(Modifier.height(8.dp))
@@ -2472,6 +2565,9 @@ private fun PracticeSetupPanel(
     onStartPractice: () -> Unit
 ) {
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     var setupDialog by remember { mutableStateOf<PracticeSetupSetting?>(null) }
     var showProgress by remember { mutableStateOf(false) }
     if (showProgress) {
@@ -2924,6 +3020,9 @@ private fun PracticeParameterField(
 @Composable
 private fun InstantPracticeSwitches() {
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     Column {
         PracticeSetupSwitch("选后立即判题", QuizRepository.practiceAutoSubmitEnabled, "仅单选和判断") {
             QuizRepository.setPracticeAutoSubmitEnabled(context, it)
@@ -4280,6 +4379,42 @@ private data class SingleQuestionAiSessionState(
     val saveNotice: String? = null
 )
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PracticePostSubmitActionRow(
+    canUndo: Boolean,
+    onUndo: () -> Unit,
+    canRemoveFromWrongBook: Boolean,
+    onRemoveFromWrongBook: () -> Unit
+) {
+    if (!canUndo && !canRemoveFromWrongBook) return
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (canUndo) {
+            ActionPillButton(
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                text = "回退重选",
+                primary = false,
+                modifier = Modifier.height(40.dp),
+                onClick = onUndo
+            )
+        }
+        if (canRemoveFromWrongBook) {
+            ActionPillButton(
+                icon = Icons.Rounded.CheckCircle,
+                text = "移出错题本",
+                primary = false,
+                modifier = Modifier.height(40.dp),
+                onClick = onRemoveFromWrongBook
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SingleQuestionAiAnalysisPanel(
     session: SingleQuestionAiSessionState,
@@ -4299,19 +4434,18 @@ private fun SingleQuestionAiAnalysisPanel(
         ?: false
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ActionPillButton(
                 icon = Icons.Rounded.AutoAwesome,
                 text = if (session.loadingAction == SingleQuestionAiLoadingAction.ANALYZE) "生成中" else "AI补解析",
                 primary = analysis == null,
                 enabled = !isLoading,
-                modifier = Modifier
-                    .weight(1.05f)
-                    .height(46.dp),
-                fillWidthContent = true,
+                modifier = Modifier.height(42.dp),
+                fillWidthContent = false,
                 onClick = onAnalyze
             )
             ActionPillButton(
@@ -4319,10 +4453,8 @@ private fun SingleQuestionAiAnalysisPanel(
                 text = if (session.loadingAction == SingleQuestionAiLoadingAction.FOLLOW_UP) "追问中" else "追问",
                 primary = false,
                 enabled = analysis != null && !isLoading,
-                modifier = Modifier
-                    .weight(0.85f)
-                    .height(46.dp),
-                fillWidthContent = true,
+                modifier = Modifier.height(42.dp),
+                fillWidthContent = false,
                 onClick = onToggleFollowUp
             )
             ActionPillButton(
@@ -4330,10 +4462,8 @@ private fun SingleQuestionAiAnalysisPanel(
                 text = if (isSaved) "已保存" else "保存到题库",
                 primary = analysis != null && !isSaved,
                 enabled = analysis?.analysis?.isNotBlank() == true && !isLoading && !isSaved,
-                modifier = Modifier
-                    .weight(1.3f)
-                    .height(46.dp),
-                fillWidthContent = true,
+                modifier = Modifier.height(42.dp),
+                fillWidthContent = false,
                 onClick = onSave
             )
         }

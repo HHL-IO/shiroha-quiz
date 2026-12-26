@@ -213,6 +213,7 @@ object QuizRepository {
     private const val KEY_PRACTICE_QUICK_EDIT_ENABLED = "practice_quick_edit_enabled"
     private const val KEY_PRACTICE_OPTION_SHUFFLE_ENABLED = "practice_option_shuffle_enabled"
     private const val KEY_PRACTICE_PREFER_UNSEEN_ENABLED = "practice_prefer_unseen_enabled"
+    private const val KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED = "practice_haptic_feedback_enabled"
     private const val KEY_SCREEN_READER_ASSIST_ENABLED = "screen_reader_assist_enabled"
     private const val KEY_EXAM_AUTO_NEXT_ENABLED = "exam_auto_next_enabled"
     private const val KEY_EXAM_OPTION_SHUFFLE_ENABLED = "exam_option_shuffle_enabled"
@@ -325,6 +326,12 @@ object QuizRepository {
         private set
     var practicePreferUnseenEnabled by mutableStateOf(false)
         private set
+    var practiceHapticFeedbackEnabled by mutableStateOf(true)
+        private set
+    var practiceIsWrongBookSession by mutableStateOf(false)
+        private set
+    internal val practiceAiDraftCache = mutableStateMapOf<String, Any>()
+    private val practiceWrongUndoSnapshots = mutableMapOf<String, Pair<String, WrongQuestionEntry?>>()
     var screenReaderAssistEnabled by mutableStateOf(false)
         private set
     var examAutoNextEnabled by mutableStateOf(false)
@@ -623,6 +630,7 @@ object QuizRepository {
         practiceQuickEditEnabled = prefs.getBoolean(KEY_PRACTICE_QUICK_EDIT_ENABLED, false)
         practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
         practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
+        practiceHapticFeedbackEnabled = prefs.getBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, true)
         screenReaderAssistEnabled = prefs.getBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, false)
         examAutoNextEnabled = prefs.getBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, false)
         examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
@@ -1673,6 +1681,9 @@ object QuizRepository {
         practiceAnswerResults.clear()
         practiceDraftAnswers.clear()
         practiceQuestionBankIds.clear()
+        practiceAiDraftCache.clear()
+        practiceWrongUndoSnapshots.clear()
+        practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()
         selectedItems.forEachIndexed { index, item ->
             val sessionKey = practiceQuestionSessionKeys[index]
@@ -1759,13 +1770,15 @@ object QuizRepository {
                 )
             }
         if (sourceItems.isEmpty()) return false
-        return startPracticeSession(
+        val started = startPracticeSession(
             questionCount = sourceItems.size,
             allowedTypes = QuestionType.values().toSet(),
             sourceItems = sourceItems,
             sourceLabel = sourceLabel,
             randomize = randomize
         )
+        if (started) practiceIsWrongBookSession = true
+        return started
     }
 
     fun startTodayWrongBookReview(): Boolean {
@@ -2278,6 +2291,114 @@ object QuizRepository {
 
         persist()
         return true
+    }
+
+    fun isCurrentPracticeQuestionInWrongBook(): Boolean {
+        val question = currentPracticeQuestion() ?: return false
+        val bank = currentPracticeSourceBank() ?: return false
+        return wrongBook.any { it.bankId == bank.id && it.question.id == question.id }
+    }
+
+    fun removeCurrentPracticeQuestionFromWrongBook(context: Context): Boolean {
+        appContext = context.applicationContext
+        val question = currentPracticeQuestion() ?: return false
+        val bank = currentPracticeSourceBank() ?: return false
+        val sessionKey = currentPracticeSessionKey()
+        val removed = wrongBook.removeAll { it.bankId == bank.id && it.question.id == question.id }
+        var updatedSession = false
+        if (sessionKey != null) {
+            val existingResult = practiceAnswerResults[sessionKey]
+            if (existingResult != null && !existingResult.correct) {
+                practiceAnswerResults[sessionKey] = existingResult.copy(correct = true)
+                practiceSessionResults[sessionKey] = true
+                practiceLastResult = practiceLastResult?.copy(correct = true)
+                updatedSession = true
+            }
+            practiceWrongUndoSnapshots.remove(sessionKey)
+        }
+        if (removed || updatedSession) persist()
+        return removed || updatedSession
+    }
+
+    fun undoCurrentPracticeSubmission(context: Context): Boolean {
+        appContext = context.applicationContext
+        val sessionKey = currentPracticeSessionKey() ?: return false
+        if (!practiceAnswerResults.containsKey(sessionKey)) return false
+        practiceAnswerResults.remove(sessionKey)
+        practiceSessionResults.remove(sessionKey)
+        practiceDraftAnswers.remove(sessionKey)
+        practiceLastResult = null
+        selectedAnswer = emptyList()
+        practiceWrongUndoSnapshots.remove(sessionKey)?.let { (wrongKey, priorEntry) ->
+            val parts = wrongKey.split('#', limit = 2)
+            if (parts.size == 2) {
+                val bId = parts[0]
+                val qId = parts[1]
+                val existingIdx = wrongBook.indexOfFirst { it.bankId == bId && it.question.id == qId }
+                if (priorEntry == null) {
+                    if (existingIdx >= 0) wrongBook.removeAt(existingIdx)
+                } else {
+                    if (existingIdx >= 0) wrongBook[existingIdx] = priorEntry
+                    else wrongBook.add(0, priorEntry)
+                }
+            }
+        }
+        persist()
+        return true
+    }
+
+    fun deleteCurrentPracticeQuestion(context: Context): Boolean {
+        appContext = context.applicationContext
+        val question = currentPracticeQuestion() ?: return false
+        val bank = currentPracticeSourceBank() ?: return false
+        val bankIndex = banks.indexOfFirst { it.id == bank.id }
+        if (bankIndex < 0) return false
+        val targetBank = banks[bankIndex]
+        val remainingQuestions = targetBank.questions.filterNot { it.id == question.id }
+        banks[bankIndex] = targetBank.copy(
+            questions = remainingQuestions,
+            practicedIds = targetBank.practicedIds - question.id,
+            studyNotes = targetBank.studyNotes - question.id
+        )
+        wrongBook.removeAll { it.bankId == bank.id && it.question.id == question.id }
+        favoriteQuestions.removeAll { it.bankId == bank.id && it.question.id == question.id }
+        val key = questionKey(question)
+        slashedQuestions.removeAll { it.bankId == bank.id && it.questionKey == key }
+
+        val currentIndex = practiceIndex
+        val currentSessionKey = practiceSessionKeyAt(currentIndex).orEmpty()
+        practiceQuestions = practiceQuestions.toMutableList().also { if (currentIndex in it.indices) it.removeAt(currentIndex) }
+        practiceQuestionSessionKeys = practiceQuestionSessionKeys.toMutableList().also { if (currentIndex in it.indices) it.removeAt(currentIndex) }
+        practiceSessionResults.remove(currentSessionKey)
+        practiceAnswerResults.remove(currentSessionKey)
+        practiceDraftAnswers.remove(currentSessionKey)
+        practiceQuestionBankIds.remove(currentSessionKey)
+        practiceWrongUndoSnapshots.remove(currentSessionKey)
+        practiceAiDraftCache.remove(currentSessionKey)
+        practiceLastResult = null
+        selectedAnswer = emptyList()
+
+        if (practiceQuestions.isEmpty()) {
+            practiceIndex = 0
+            practiceBatchSubmitted = false
+            practiceBatchGroupStartIndex = 0
+        } else {
+            practiceIndex = currentIndex.coerceAtMost(practiceQuestions.lastIndex)
+            if (practiceMode == PRACTICE_MODE_BATCH) {
+                practiceBatchGroupStartIndex = practiceBatchGroupStartIndex.coerceAtMost(practiceQuestions.lastIndex)
+                if (practiceIndex < practiceCurrentBatchStartIndex()) practiceIndex = practiceCurrentBatchStartIndex()
+                if (practiceIndex > practiceCurrentBatchEndIndex()) practiceIndex = practiceCurrentBatchEndIndex()
+            }
+            restorePracticeSelectionForCurrentQuestion()
+        }
+        persist()
+        return true
+    }
+
+    fun setPracticeHapticFeedbackEnabled(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        practiceHapticFeedbackEnabled = enabled
+        persist()
     }
 
     fun restoreSlashedQuestion(context: Context, bankId: String, question: Question): Boolean {
@@ -2857,10 +2978,14 @@ object QuizRepository {
         )
 
         // AI 临时答案只用于当前练习会话判定，不写回题库，也不据此改动错题本。
-        if (temporaryReferenceAnswer == null) {
-            if (result.autoScored && result.correct) {
+        if (temporaryReferenceAnswer == null && result.autoScored) {
+            if (bank != null) {
+                val priorEntry = wrongBook.firstOrNull { it.bankId == bank.id && it.question.id == question.id }
+                practiceWrongUndoSnapshots[sessionKey] = "${bank.id}#${question.id}" to priorEntry
+            }
+            if (result.correct) {
                 markWrongQuestionRight(bank = bank, question = question)
-            } else if (result.autoScored) {
+            } else {
                 addWrongQuestion(
                     bank = bank,
                     question = question,
@@ -5397,6 +5522,9 @@ object QuizRepository {
         practiceDraftAnswers.clear()
         practiceQuestionBankIds.clear()
         practiceQuestionSessionKeys = emptyList()
+        practiceAiDraftCache.clear()
+        practiceWrongUndoSnapshots.clear()
+        practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()
         practiceStartedAt = null
         continuedRecordId = null
@@ -6411,6 +6539,7 @@ object QuizRepository {
             .putBoolean(KEY_PRACTICE_QUICK_EDIT_ENABLED, practiceQuickEditEnabled)
             .putBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, practiceOptionShuffleEnabled)
             .putBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, practicePreferUnseenEnabled)
+            .putBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, practiceHapticFeedbackEnabled)
             .putBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, screenReaderAssistEnabled)
             .putBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, examAutoNextEnabled)
             .putBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, examOptionShuffleEnabled)

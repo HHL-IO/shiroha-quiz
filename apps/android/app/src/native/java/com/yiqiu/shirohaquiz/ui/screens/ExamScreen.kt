@@ -103,6 +103,7 @@ fun ExamScreen(
     onOpenRecord: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = androidx.compose.ui.platform.LocalView.current
     val examScopeKey = QuizRepository.currentPracticeScopeKey()
     val examScopeLabel = QuizRepository.currentPracticeScopeLabel()
     val examScopeQuestions = QuizRepository.activePracticePoolQuestions()
@@ -837,6 +838,8 @@ private fun ActiveExamPanel(
         Modifier
     }
 
+    val examContext = LocalContext.current
+    val examView = androidx.compose.ui.platform.LocalView.current
     QuestionInkToolbar(questionInk, showForDevice = showInkOnDevice)
     GlassCard(modifier = questionCardModifier.questionLegacyInkLayer(questionInk)) {
         Row(
@@ -869,6 +872,7 @@ private fun ActiveExamPanel(
         if (examQuestion.isMatching) {
             MatchingPanel(examQuestion, displayOptions.map { MatchingChoice(it.originalKey, it.displayKey, it.text) },
                 true, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem")) { key ->
+                com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(examContext, examView)
                 QuizRepository.toggleExamAnswer(key, false)
             }
         } else MathText(
@@ -915,6 +919,7 @@ private fun ActiveExamPanel(
                         onClick = {
                             val answerQuestionId = examQuestion.id
                             val answerQuestionIndex = QuizRepository.examIndex
+                            com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(examContext, examView)
                             QuizRepository.toggleExamAnswer(
                                 key = option.originalKey,
                                 multiple = examQuestion.type == QuestionType.MULTIPLE

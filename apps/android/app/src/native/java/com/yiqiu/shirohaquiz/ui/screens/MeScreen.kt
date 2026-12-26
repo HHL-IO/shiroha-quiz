@@ -835,6 +835,13 @@ fun PracticePreferenceScreen(
             )
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
+                title = "选项震动反馈",
+                desc = "点击题目选项时提供轻微触感震动反馈。",
+                checked = QuizRepository.practiceHapticFeedbackEnabled,
+                onCheckedChange = { enabled -> QuizRepository.setPracticeHapticFeedbackEnabled(context, enabled) }
+            )
+            Spacer(Modifier.height(12.dp))
+            PreferenceSwitchRow(
                 title = "读屏辅助优化",
                 desc = "优化选项状态、答题结果和切题播报。",
                 checked = QuizRepository.screenReaderAssistEnabled,
