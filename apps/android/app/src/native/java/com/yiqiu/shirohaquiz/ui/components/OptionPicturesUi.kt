@@ -114,7 +114,9 @@ internal fun <T> ChoiceLayout(items: List<T>, text: (T) -> String, content: @Com
         val minWidthForTwoCols = if (allPureImages) 280.dp else 560.dp
         val columns = if (maxWidth >= minWidthForTwoCols && fontScale <= 1.25f) 2 else 1
         if (columns == 1) {
-            items.forEach { content(it) }
+            Column(Modifier.fillMaxWidth()) {
+                items.forEach { content(it) }
+            }
             return@BoxWithConstraints
         }
         Column {

@@ -59,9 +59,10 @@ fun ShirohaQuizTheme(
         onSecondaryContainer = accent, onSecondary = base.onPrimary,
         background = lerp(base.background, accent, .03f)
     )
+    val isCompactPhone = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp in 1..439
     MaterialTheme(
         colorScheme = scheme,
-        typography = ShirohaTypography,
+        typography = if (isCompactPhone) ShirohaCompactPhoneTypography else ShirohaTypography,
         content = content
     )
 }

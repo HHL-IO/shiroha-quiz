@@ -283,11 +283,11 @@ fun ShirohaAppShell() {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        // Keep portrait 8.8-inch tablets (~600-800dp wide) on a thumb-reachable bottom bar;
-        // use side rail in landscape tablets or extra-wide windows.
-        val useSideNavigation = QuizRepository.tabletSideNavigationEnabled &&
-            ((maxWidth >= 600.dp && maxWidth > maxHeight) || maxWidth >= 840.dp) &&
-            maxHeight >= 480.dp
+        // Landscape tablets automatically switch to left side navigation and full-width content;
+        // portrait 8.8-inch tablets (~600-800dp wide) keep the thumb-reachable bottom bar.
+        val isLandscapeWide = maxWidth >= 720.dp && maxWidth > maxHeight && maxHeight >= 480.dp
+        val useSideNavigation = isLandscapeWide ||
+            (QuizRepository.tabletSideNavigationEnabled && maxWidth >= 840.dp && maxHeight >= 480.dp)
 
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
@@ -385,10 +385,14 @@ fun ShirohaAppShell() {
                 ) {
                     AnimatedContent(
                     targetState = currentTab,
-                    modifier = Modifier
-                        .widthIn(max = 760.dp)
-                        .fillMaxWidth()
-                        .fillMaxHeight(),
+                    modifier = if (isLandscapeWide) {
+                        Modifier.fillMaxSize()
+                    } else {
+                        Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .fillMaxHeight()
+                    },
                     transitionSpec = {
                         (fadeIn(
                             animationSpec = tween(durationMillis = ShirohaMotion.PageTransitionMillis, easing = ShirohaPageEaseOut)

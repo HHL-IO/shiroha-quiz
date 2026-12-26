@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -434,7 +435,18 @@ fun PracticeScreen(
     }
 
     var stickyPracticeBar: StickyPracticeBarState? = null
-    Column(
+    var landscapeRightPanel: LandscapePracticePanelData? = null
+    var landscapeAnswerLabel = ""
+    var landscapeAnswerText = ""
+    var landscapeAnalysisText = ""
+    val configuration = LocalConfiguration.current
+    val isLandscapeTwoPane = isPracticeRunning &&
+        configuration.screenWidthDp >= 720 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    val landscapeContentWidthDp = (configuration.screenWidthDp - 88).coerceAtLeast(320).dp
+    val rightPaneWidth = if (isLandscapeTwoPane) (landscapeContentWidthDp * 0.37f).coerceIn(260.dp, 400.dp) else 0.dp
+    val showPortraitStickyBar = !isLandscapeTwoPane && isPracticeRunning
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag("practice_viewport")
@@ -442,14 +454,13 @@ fun PracticeScreen(
     ) {
     Column(
         modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
+            .fillMaxSize()
             .verticalScroll(screenScrollState)
             .padding(
-                start = ShirohaSpacing.Xl,
+                start = if (isLandscapeTwoPane) ShirohaSpacing.Lg else ShirohaSpacing.Xl,
                 top = ShirohaSpacing.Sm,
-                end = ShirohaSpacing.Xl,
-                bottom = ShirohaDimens.PageBottomPadding
+                end = if (isLandscapeTwoPane) rightPaneWidth + ShirohaSpacing.Lg * 2 else ShirohaSpacing.Xl,
+                bottom = if (showPortraitStickyBar) 88.dp else ShirohaDimens.PageBottomPadding
             ),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
     ) {
@@ -1431,7 +1442,7 @@ fun PracticeScreen(
                     .questionInkLayer(questionInk, "scratch"))
             }
             Spacer(Modifier.height(10.dp))
-            if (!isReciteMode && isBatchBeforeSubmit) {
+            if (!isReciteMode && isBatchBeforeSubmit && !isLandscapeTwoPane) {
                 ActionPillButton(
                     Icons.Rounded.CheckCircle,
                     if (batchMissingAnswerAiRunning) "正在获取 AI 参考" else "提交本组",
@@ -1449,42 +1460,18 @@ fun PracticeScreen(
                         }
                     }
                 )
-            } else if (!isReciteMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    ActionPillButton(
-                        Icons.AutoMirrored.Rounded.TextSnippet,
-                        "查看解析",
-                        primary = false,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        fillWidthContent = true,
-                        enabled = currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
-                        onClick = {
-                            if (!isSubmitted) {
-                                submitCurrentPracticeQuestion()
-                            }
-                        }
-                    )
-                    ActionPillButton(
-                        Icons.Rounded.CheckCircle,
-                        if (isSubmitted) "已提交" else "提交答案",
-                        primary = !isSubmitted,
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp),
-                        fillWidthContent = true,
-                        enabled = !isSubmitted && currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
-                        onClick = {
-                            if (!isSubmitted) {
-                                submitCurrentPracticeQuestion()
-                            }
-                        }
-                    )
-                }
+            } else if (!isReciteMode && !isBatchBeforeSubmit && !isSubmitted && !isLandscapeTwoPane) {
+                ActionPillButton(
+                    Icons.AutoMirrored.Rounded.TextSnippet,
+                    "查看解析",
+                    primary = false,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(44.dp),
+                    fillWidthContent = true,
+                    enabled = currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
+                    onClick = { submitCurrentPracticeQuestion() }
+                )
             }
             if (shouldUseMissingAnswerAi || currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.IDLE) {
                 Spacer(Modifier.height(10.dp))
@@ -1504,23 +1491,25 @@ fun PracticeScreen(
                         isBatchBeforeSubmit -> "提交本组"
                         isBatchSubmitted && canStartNextBatchGroup -> "下一组"
                         isBatchSubmitted -> "完成练习"
+                        !isSubmitted -> "提交答案"
                         shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> "完成练习"
-                        isSubmitted -> "已提交"
-                        else -> "提交答案"
+                        else -> "已提交"
                     },
                     middlePrimary = when {
                         isReciteMode -> false
                         isBatchBeforeSubmit -> true
                         isBatchSubmitted -> true
+                        !isSubmitted -> true
                         shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> true
-                        else -> !isSubmitted
+                        else -> false
                     },
                     middleEnabled = when {
                         isReciteMode -> true
                         isBatchBeforeSubmit -> !batchMissingAnswerAiRunning
                         isBatchSubmitted -> true
+                        !isSubmitted -> currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING
                         shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> true
-                        else -> !isSubmitted && currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING
+                        else -> false
                     },
                     onMiddle = {
                         when {
@@ -1541,8 +1530,8 @@ fun PracticeScreen(
                                     QuizRepository.completePracticeSession()
                                 }
                             }
-                            shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> showUnsubmittedCompleteConfirm = true
                             !isSubmitted -> submitCurrentPracticeQuestion()
+                            shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> showUnsubmittedCompleteConfirm = true
                         }
                     },
                     nextLabel = when {
@@ -1674,6 +1663,15 @@ fun PracticeScreen(
                     question.type == QuestionType.SHORT -> "参考答案"
                     else -> "正确答案"
                 }
+                val formattedAnalysis = question.analysis.takeIf { it.isNotBlank() }
+                    ?.let { practiceAnalysisForDisplay(it, displayOptions) }
+                    ?.let(::formatAnalysisForDisplay)
+                    ?: "暂无解析"
+                if (isLandscapeTwoPane) {
+                    landscapeAnswerLabel = answerLabel
+                    landscapeAnswerText = answerText
+                    landscapeAnalysisText = formattedAnalysis
+                } else {
                 NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -1684,10 +1682,7 @@ fun PracticeScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 MathText(
-                    text = question.analysis.takeIf { it.isNotBlank() }
-                        ?.let { practiceAnalysisForDisplay(it, displayOptions) }
-                        ?.let(::formatAnalysisForDisplay)
-                        ?: "暂无解析",
+                    text = formattedAnalysis,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1728,6 +1723,7 @@ fun PracticeScreen(
                             }
                         }
                     )
+                }
                 }
             }
 
@@ -1859,28 +1855,240 @@ fun PracticeScreen(
                     onDismiss = { showPracticeAnswerSheet = false }
                 )
             }
+            if (isLandscapeTwoPane) {
+                stickyPracticeBar?.let { bar ->
+                    landscapeRightPanel = LandscapePracticePanelData(
+                        bar = bar,
+                        showViewAnalysis = !isReciteMode && !isBatchBeforeSubmit && !isSubmitted,
+                        viewAnalysisEnabled = currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
+                        onViewAnalysis = { submitCurrentPracticeQuestion() },
+                        onOpenAnswerSheet = { showPracticeAnswerSheet = true },
+                        showAskAi = !isReciteMode,
+                        onAskAi = { asking = true },
+                        onExit = { showExitPracticeConfirm = true },
+                        showResult = isReciteMode || effectiveResult != null,
+                        isReciteMode = isReciteMode,
+                        resultCorrect = effectiveResult?.takeIf { it.autoScored }?.correct,
+                        subjectiveLabel = if (effectiveResult != null && !effectiveResult.autoScored) {
+                            if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else "已提交作答"
+                        } else null,
+                        answerLabel = landscapeAnswerLabel,
+                        answerText = landscapeAnswerText,
+                        analysisText = landscapeAnalysisText,
+                        canShowAiPanel = canShowSingleQuestionAiAnalysis,
+                        aiSession = singleQuestionAiSession,
+                        currentBankAnalysis = practiceAnalysisForDisplay(question.analysis, displayOptions),
+                        onAnalyze = {
+                            if (singleQuestionAiSession.analysis != null || singleQuestionAiSession.messages.isNotEmpty()) {
+                                showSingleQuestionAiReanalyzeConfirm = true
+                            } else {
+                                runSingleQuestionAiAnalysis()
+                            }
+                        },
+                        onToggleFollowUp = {
+                            updateSingleQuestionAiSession { state ->
+                                state.copy(followUpExpanded = !state.followUpExpanded, error = null, saveNotice = null)
+                            }
+                        },
+                        onFollowUpTextChange = { value ->
+                            updateSingleQuestionAiSession { state -> state.copy(followUpText = value, error = null) }
+                        },
+                        onSendFollowUp = sendSingleQuestionAiFollowUp,
+                        onSaveAi = {
+                            val aiAnalysis = singleQuestionAiSession.analysis
+                            val requiresConfirmation = question.analysis.isNotBlank() ||
+                                aiAnalysis?.matchesLocalAnswer == false ||
+                                aiAnalysis?.needsReview == true
+                            if (requiresConfirmation) showSingleQuestionAiSaveConfirm = true
+                            else saveSingleQuestionAiAnalysis()
+                        }
+                    )
+                }
+            }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                PracticeShortcut("答", "打开答题卡") { showPracticeAnswerSheet = true }
-                if (!isReciteMode) PracticeShortcut("问", "问 AI") { asking = true }
+        if (!isLandscapeTwoPane) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    PracticeShortcut("答", "打开答题卡") { showPracticeAnswerSheet = true }
+                    if (!isReciteMode) PracticeShortcut("问", "问 AI") { asking = true }
+                }
+                QuizSessionExitIconButton(
+                    contentDescription = "退出练习",
+                    onClick = { showExitPracticeConfirm = true }
+                )
             }
-            if (asking) AskDialog(question, isSubmitted || isBatchSubmitted, noteBank?.id) { asking = false }
-            QuizSessionExitIconButton(
-                contentDescription = "退出练习",
-                onClick = { showExitPracticeConfirm = true }
+        }
+        if (asking) AskDialog(question, isSubmitted || isBatchSubmitted, noteBank?.id) { asking = false }
+    }
+    }
+    if (isLandscapeTwoPane) {
+        landscapeRightPanel?.let { panel ->
+            PracticeLandscapeRightPane(
+                panel = panel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .width(rightPaneWidth)
+                    .fillMaxHeight()
+                    .padding(end = ShirohaSpacing.Lg)
             )
+        }
+    } else {
+        stickyPracticeBar?.let { bar ->
+            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                PracticeStickyBottomBar(bar)
+            }
         }
     }
     }
-    stickyPracticeBar?.let { bar ->
-        PracticeStickyBottomBar(bar)
-    }
+}
+
+private data class LandscapePracticePanelData(
+    val bar: StickyPracticeBarState,
+    val showViewAnalysis: Boolean,
+    val viewAnalysisEnabled: Boolean,
+    val onViewAnalysis: () -> Unit,
+    val onOpenAnswerSheet: () -> Unit,
+    val showAskAi: Boolean,
+    val onAskAi: () -> Unit,
+    val onExit: () -> Unit,
+    val showResult: Boolean,
+    val isReciteMode: Boolean,
+    val resultCorrect: Boolean?,
+    val subjectiveLabel: String?,
+    val answerLabel: String,
+    val answerText: String,
+    val analysisText: String,
+    val canShowAiPanel: Boolean,
+    val aiSession: SingleQuestionAiSessionState,
+    val currentBankAnalysis: String,
+    val onAnalyze: () -> Unit,
+    val onToggleFollowUp: () -> Unit,
+    val onFollowUpTextChange: (String) -> Unit,
+    val onSendFollowUp: () -> Unit,
+    val onSaveAi: () -> Unit
+)
+
+@Composable
+private fun PracticeLandscapeRightPane(
+    panel: LandscapePracticePanelData,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(top = ShirohaSpacing.Sm, bottom = ShirohaDimens.PageBottomPadding),
+        verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
+    ) {
+        GlassCard(contentPadding = ShirohaSpacing.Lg) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ActionPillButton(
+                    icon = Icons.Rounded.CheckCircle,
+                    text = panel.bar.middleLabel,
+                    primary = panel.bar.middlePrimary,
+                    enabled = panel.bar.middleEnabled,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    fillWidthContent = true,
+                    onClick = panel.bar.onMiddle
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        text = "上一题",
+                        primary = false,
+                        enabled = panel.bar.canPrevious,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        fillWidthContent = true,
+                        onClick = panel.bar.onPrevious
+                    )
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        text = panel.bar.nextLabel,
+                        primary = false,
+                        enabled = panel.bar.canNext,
+                        modifier = Modifier.weight(1f).height(44.dp),
+                        fillWidthContent = true,
+                        onClick = panel.bar.onNext
+                    )
+                }
+                if (panel.showViewAnalysis) {
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.TextSnippet,
+                        text = "查看解析",
+                        primary = false,
+                        enabled = panel.viewAnalysisEnabled,
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        fillWidthContent = true,
+                        onClick = panel.onViewAnalysis
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PracticeShortcut("答", "打开答题卡", panel.onOpenAnswerSheet)
+                        if (panel.showAskAi) PracticeShortcut("问", "问 AI", panel.onAskAi)
+                    }
+                    QuizSessionExitIconButton(
+                        contentDescription = "退出练习",
+                        onClick = panel.onExit
+                    )
+                }
+            }
+        }
+
+        if (panel.showResult) {
+            GlassCard(contentPadding = ShirohaSpacing.Lg) {
+                if (!panel.isReciteMode) {
+                    panel.resultCorrect?.let { correct ->
+                        AnswerResultCapsule(correct = correct)
+                        Spacer(Modifier.height(8.dp))
+                    } ?: panel.subjectiveLabel?.let { label ->
+                        SubjectiveSubmittedCapsule(label = label)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+                NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "解析",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+                MathText(
+                    text = panel.analysisText,
+                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (panel.canShowAiPanel) {
+                    Spacer(Modifier.height(14.dp))
+                    SingleQuestionAiAnalysisPanel(
+                        session = panel.aiSession,
+                        currentBankAnalysis = panel.currentBankAnalysis,
+                        onAnalyze = panel.onAnalyze,
+                        onToggleFollowUp = panel.onToggleFollowUp,
+                        onFollowUpTextChange = panel.onFollowUpTextChange,
+                        onSendFollowUp = panel.onSendFollowUp,
+                        onSave = panel.onSaveAi
+                    )
+                }
+            }
+        } else {
+            GlassCard(contentPadding = ShirohaSpacing.Lg) {
+                NoticeCard("选择答案后点击上方提交，答案、解析与 AI 辅导将直接显示在此栏。", warning = false)
+            }
+        }
     }
 }
 

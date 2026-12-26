@@ -474,7 +474,7 @@ fun WrongBookScreen(
                                     entries = smartReviewEntries,
                                     includeMastered = true,
                                     sourceLabel = "今日复习",
-                                    randomize = sort == WrongBookSort.RANDOM || QuizRepository.wrongBookShuffleEnabled
+                                    randomize = sort == WrongBookSort.RANDOM
                                 )
                             ) {
                                 onGoPractice()
@@ -641,17 +641,10 @@ fun WrongBookScreen(
                                     shuffleSeed = System.nanoTime()
                                 }
                                 sort = item
+                                QuizRepository.setWrongBookShuffleEnabled(context, item == WrongBookSort.RANDOM)
                                 rememberCurrentWrongBookState()
                             }
                         )
-                    }
-                    StudyChoice(
-                        selected = QuizRepository.wrongBookShuffleEnabled,
-                        onClick = {
-                            QuizRepository.setWrongBookShuffleEnabled(context, !QuizRepository.wrongBookShuffleEnabled)
-                        }
-                    ) {
-                        Text("乱序刷题")
                     }
                 }
 
@@ -676,7 +669,7 @@ fun WrongBookScreen(
                         onClick = {
                             if (reviewEntries.isNotEmpty() && QuizRepository.startWrongBookPractice(
                                     entries = reviewEntries,
-                                    randomize = sort == WrongBookSort.RANDOM || QuizRepository.wrongBookShuffleEnabled
+                                    randomize = sort == WrongBookSort.RANDOM
                                 )
                             ) {
                                 onGoPractice()
