@@ -6381,6 +6381,8 @@ object QuizRepository {
         return if (this % 1.0 == 0.0) this.toInt().toString() else this.toString().trimEnd('0').trimEnd('.')
     }
 
+    internal fun persistNow() = persist()
+
     private fun persist() {
         val context = appContext ?: return
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

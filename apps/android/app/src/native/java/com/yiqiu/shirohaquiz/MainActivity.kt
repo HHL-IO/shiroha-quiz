@@ -50,6 +50,7 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.state.seedPlusSampleBankIfFirstLaunch
 import com.yiqiu.shirohaquiz.ui.app.ShirohaAppShell
 import com.yiqiu.shirohaquiz.ui.components.clearMathRenderCaches
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaMotion
@@ -62,6 +63,9 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         QuizRepository.init(applicationContext)
+        if (BuildConfig.DEBUG) {
+            QuizRepository.seedPlusSampleBankIfFirstLaunch(applicationContext)
+        }
         DocumentRecognitionManager.init(applicationContext)
         val lanSync = com.yiqiu.shirohaquiz.sync.lan.LanSyncManager.getInstance(applicationContext)
         QuizRepository.onLocalContentMutated = { lanSync.onLocalContentChanged() }

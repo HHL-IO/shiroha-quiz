@@ -46,9 +46,7 @@ android {
                 noRatex -> "0.9.29-lite"
                 else -> "0.9.29"
             }
-            if (latexComparison != null) {
-                applicationIdSuffix = ".$latexComparison.test"
-            }
+            applicationIdSuffix = if (latexComparison != null) ".$latexComparison.test" else ".plus"
         }
     }
 
