@@ -2,14 +2,23 @@ package com.yiqiu.shirohaquiz.ui.app
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -110,8 +119,8 @@ private enum class MainTab(
 ) {
     Home("首页", Icons.Rounded.Dashboard),
     Practice("练习", Icons.Rounded.School),
-    Import("导入", Icons.Rounded.ImportExport),
     Insights("分析", Icons.Rounded.Insights),
+    Import("导入", Icons.Rounded.ImportExport),
     Me("我的", Icons.Rounded.Settings),
     Exam("考试", Icons.Rounded.School, showInBottomBar = false),
     BankList("题库管理", Icons.Rounded.Dashboard, showInBottomBar = false),
@@ -618,15 +627,38 @@ private fun ShirohaSideNavigation(
         Spacer(modifier = Modifier.height(16.dp))
         MainTab.entries.filter { it.showInBottomBar }.forEach { tab ->
             val selected = selectedTab == tab
+            var tapCount by remember(tab) { mutableIntStateOf(0) }
+            val bounce = remember(tab) { Animatable(0f) }
+            LaunchedEffect(tapCount) {
+                if (tapCount == 0) return@LaunchedEffect
+                bounce.snapTo(1f)
+                bounce.animateTo(
+                    targetValue = 0f,
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
             NavigationRailItem(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 selected = selected,
-                onClick = { onTabClick(tab) },
+                onClick = {
+                    tapCount++
+                    onTabClick(tab)
+                },
                 icon = {
                     Icon(
                         imageVector = tab.icon,
                         contentDescription = null,
-                        modifier = Modifier.size(ShirohaDimens.BottomNavIconSize)
+                        modifier = Modifier
+                            .size(ShirohaDimens.BottomNavIconSize)
+                            .graphicsLayer {
+                                val hop = 1f + 0.16f * bounce.value
+                                scaleX = hop
+                                scaleY = hop
+                                translationY = -3.dp.toPx() * bounce.value
+                            }
                     )
                 },
                 label = {
@@ -659,6 +691,30 @@ private fun ShirohaBottomNavItem(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    var tapCount by remember { mutableIntStateOf(0) }
+    val bounce = remember { Animatable(0f) }
+    val pulse = remember { Animatable(0f) }
+    val accentColor = MaterialTheme.colorScheme.primary
+    LaunchedEffect(tapCount) {
+        if (tapCount == 0) return@LaunchedEffect
+        launch {
+            bounce.snapTo(1f)
+            bounce.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+        launch {
+            pulse.snapTo(0f)
+            pulse.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 360, easing = ShirohaPageEaseOut)
+            )
+        }
+    }
     val backgroundColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
         animationSpec = tween(durationMillis = ShirohaMotion.BottomNavMillis),
@@ -683,7 +739,10 @@ private fun ShirohaBottomNavItem(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
-                onClick = onClick
+                onClick = {
+                    tapCount++
+                    onClick()
+                }
             ),
         shape = shape,
         color = backgroundColor
@@ -691,6 +750,34 @@ private fun ShirohaBottomNavItem(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .drawBehind {
+                    val p = pulse.value
+                    if (p > 0f && p < 1f) {
+                        val center = Offset(size.width / 2f, size.height * 0.42f)
+                        val haloAlpha = (1f - p) * 0.28f
+                        drawCircle(
+                            color = accentColor.copy(alpha = haloAlpha),
+                            radius = 10.dp.toPx() + 18.dp.toPx() * p,
+                            center = center,
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+                        val dotDist = 10.dp.toPx() + 12.dp.toPx() * p
+                        val dotAlpha = (1f - p) * 0.48f
+                        val dotRadius = 2.dp.toPx() * (1f - 0.35f * p)
+                        listOf(
+                            Offset(dotDist, -dotDist * 0.55f),
+                            Offset(-dotDist, -dotDist * 0.55f),
+                            Offset(dotDist * 0.72f, dotDist * 0.65f),
+                            Offset(-dotDist * 0.72f, dotDist * 0.65f)
+                        ).forEach { offset ->
+                            drawCircle(
+                                color = accentColor.copy(alpha = dotAlpha),
+                                radius = dotRadius,
+                                center = center + offset
+                            )
+                        }
+                    }
+                }
                 .padding(horizontal = ShirohaDimens.BottomNavItemHorizontalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -702,8 +789,10 @@ private fun ShirohaBottomNavItem(
                 modifier = Modifier
                     .size(ShirohaDimens.BottomNavIconSize)
                     .graphicsLayer {
-                        scaleX = iconScale
-                        scaleY = iconScale
+                        val totalScale = iconScale + 0.16f * bounce.value
+                        scaleX = totalScale
+                        scaleY = totalScale
+                        translationY = -3.5.dp.toPx() * bounce.value
                     }
             )
             Text(
