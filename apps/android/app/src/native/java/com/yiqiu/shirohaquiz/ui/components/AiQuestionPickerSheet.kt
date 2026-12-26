@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.ai.AiEndpointPolicy
 import com.yiqiu.shirohaquiz.ai.PromptTemplates
+import com.yiqiu.shirohaquiz.ai.picker.AiPickGroupSummary
 import com.yiqiu.shirohaquiz.ai.picker.AiQuestionPicker
 import com.yiqiu.shirohaquiz.state.PracticeQuestionSource
 import com.yiqiu.shirohaquiz.state.QuizRepository
@@ -70,8 +71,10 @@ internal fun AiQuestionPickerSheet(
     var instruction by remember { mutableStateOf("") }
     var desiredCount by remember { mutableStateOf<Int?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var progressText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var pickedSummary by remember { mutableStateOf("") }
+    var pickedGroups by remember { mutableStateOf<List<AiPickGroupSummary>>(emptyList()) }
     var pickedSources by remember { mutableStateOf<List<PracticeQuestionSource>>(emptyList()) }
 
     val aiConfigured = AiEndpointPolicy.isConfigured(
@@ -180,7 +183,7 @@ internal fun AiQuestionPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf(null to "全部匹配", 10 to "10 题", 20 to "20 题", 30 to "30 题").forEach { (count, label) ->
+                    listOf(null to "全部匹配", 10 to "10 题", 20 to "20 题", 30 to "30 题", 50 to "50 题").forEach { (count, label) ->
                         FilterChip(
                             selected = desiredCount == count,
                             onClick = { desiredCount = count },
@@ -192,7 +195,10 @@ internal fun AiQuestionPickerSheet(
                 error?.let { NoticeCard(it, warning = true) }
                 if (loading) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("AI 正在分析候选题目并生成临时题序…", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        progressText.ifBlank { "AI 正在分析候选题目并生成临时题序…" },
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
 
                 ActionPillButton(
@@ -204,6 +210,7 @@ internal fun AiQuestionPickerSheet(
                     fillWidthContent = true,
                     onClick = {
                         loading = true
+                        progressText = ""
                         error = null
                         val sourceMap = candidates.associateBy(AiQuestionPicker::keyOf)
                         val wrongMap = QuizRepository.wrongBook.associateBy { "${it.bankId}#${it.question.id}" }
@@ -229,15 +236,25 @@ internal fun AiQuestionPickerSheet(
                                         apiKey = key,
                                         modelName = model,
                                         timeoutSeconds = timeout,
-                                        promptOverrides = overrides
+                                        promptOverrides = overrides,
+                                        onProgress = { cur, tot ->
+                                            val msg = if (tot > 1) {
+                                                "正在分析第 $cur / $tot 批（共 ${candidates.size} 题）…"
+                                            } else {
+                                                "AI 正在分析 ${candidates.size} 道候选题目…"
+                                            }
+                                            scope.launch { progressText = msg }
+                                        }
                                     )
                                 }
                                 pickedSummary = res.summary
+                                pickedGroups = res.groups
                                 pickedSources = res.orderedKeys.mapNotNull(sourceMap::get)
                             } catch (e: Exception) {
                                 error = e.message ?: "AI 选题失败，请稍后重试。"
                             } finally {
                                 loading = false
+                                progressText = ""
                             }
                         }
                     }
@@ -252,6 +269,16 @@ internal fun AiQuestionPickerSheet(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(pickedSummary, style = MaterialTheme.typography.bodyMedium)
+                    if (pickedGroups.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        val groupPreview = pickedGroups.take(4).joinToString(" · ") { "${it.name}(${it.count})" } +
+                            if (pickedGroups.size > 4) " · …" else ""
+                        Text(
+                            "分组预览：$groupPreview",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
