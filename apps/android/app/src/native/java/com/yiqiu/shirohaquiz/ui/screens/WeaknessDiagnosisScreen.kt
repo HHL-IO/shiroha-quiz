@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -65,19 +66,20 @@ import java.util.Locale
 internal fun WeaknessDiagnosisScreen(
     onBack: () -> Unit,
     onGoPractice: () -> Unit,
-    onOpenAiSettings: () -> Unit
+    onOpenAiSettings: () -> Unit,
+    initialBankId: String? = null
 ) {
     BackHandler(onBack = onBack)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var rangeMode by rememberSaveable { mutableIntStateOf(2) } // 2=全部, 1=练习范围, 0=指定题库
-    var selectedBankId by rememberSaveable { mutableStateOf<String?>(null) }
+    var rangeMode by rememberSaveable(initialBankId) { mutableIntStateOf(if (initialBankId != null) 0 else 2) } // 2=全部, 1=练习范围, 0=指定题库
+    var selectedBankId by rememberSaveable(initialBankId) { mutableStateOf(initialBankId) }
     var showBankPicker by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(WeaknessReportStore.loadAll(context)) }
-    var activeReport by remember { mutableStateOf(history.firstOrNull()) }
+    var activeReport by remember { mutableStateOf<WeaknessDiagnosisReport?>(null) }
     var variantTarget by remember { mutableStateOf<Triple<String, String?, List<com.yiqiu.shirohaquiz.importer.model.Question>>?>(null) }
 
     val banks = when (rangeMode) {
@@ -90,12 +92,26 @@ internal fun WeaknessDiagnosisScreen(
         1 -> "当前练习范围"
         else -> "全部题库"
     }
-    val snapshot = remember(banks, QuizRepository.wrongBook.size, QuizRepository.studyRecords.size) {
+    val currentScopeKey = when (rangeMode) {
+        0 -> selectedBankId?.let { "bank:$it" } ?: "all"
+        1 -> "practice"
+        else -> "all"
+    }
+    LaunchedEffect(currentScopeKey, scopeLabel, history) {
+        activeReport = WeaknessReportStore.findLatestForScope(
+            reports = history,
+            scopeKey = currentScopeKey,
+            scopeLabel = scopeLabel,
+            bankIds = banks.map { it.id }.toSet()
+        )
+    }
+    val snapshot = remember(banks, currentScopeKey, scopeLabel, QuizRepository.wrongBook.size, QuizRepository.studyRecords.size) {
         WeaknessAggregator.buildSnapshot(
             scopeLabel = scopeLabel,
             banks = banks,
             wrongBook = QuizRepository.wrongBook.toList(),
-            records = QuizRepository.studyRecords.toList()
+            records = QuizRepository.studyRecords.toList(),
+            scopeKey = currentScopeKey
         )
     }
     val aiConfigured = AiEndpointPolicy.isConfigured(
@@ -330,23 +346,38 @@ internal fun WeaknessDiagnosisScreen(
             }
         }
 
+        if (activeReport == null && history.isNotEmpty()) {
+            item {
+                GlassCard {
+                    NoticeCard("「$scopeLabel」暂无专属诊断报告，可点击上方按钮生成，或在下方历史记录中切换查看。", warning = false)
+                }
+            }
+        }
+
         if (history.size > 1 || (history.isNotEmpty() && activeReport == null)) {
             item {
                 Text("历史诊断记录", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             }
             items(history, key = { it.id }) { item ->
+                val matchesCurrent = (item.scopeKey.isNotBlank() && item.scopeKey == currentScopeKey) ||
+                    (item.scopeKey.isBlank() && item.scopeLabel == scopeLabel)
                 GlassCard(
                     modifier = Modifier.clickable { activeReport = item },
                     contentPadding = ShirohaSpacing.Md
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text("${item.scopeLabel} · ${item.analyzedCount} 题", style = MaterialTheme.typography.titleSmall)
                             Text(formatDiagnosisTime(item.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (matchesCurrent) {
+                            StatusChip("当前范围", selected = true)
+                        }
                         IconButton(onClick = {
                             history = WeaknessReportStore.delete(context, item.id)
-                            if (activeReport?.id == item.id) activeReport = history.firstOrNull()
+                            if (activeReport?.id == item.id) {
+                                activeReport = WeaknessReportStore.findLatestForScope(history, currentScopeKey, scopeLabel)
+                            }
                         }) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除记录")
                         }

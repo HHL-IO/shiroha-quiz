@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -90,5 +91,51 @@ class WeaknessAggregatorTest {
         assertTrue(WeaknessReportStore.loadAll(context).any { it.id == report.id })
         val afterDelete = WeaknessReportStore.delete(context, report.id)
         assertTrue(afterDelete.isEmpty())
+    }
+
+    @Test
+    fun reportStore_matchesScopeKeyAndLegacyLabel() {
+        val context: Context = RuntimeEnvironment.getApplication()
+        val rBankA = com.yiqiu.shirohaquiz.ai.diagnosis.WeaknessDiagnosisReport(
+            id = "r_a",
+            createdAt = 200L,
+            scopeLabel = "操作系统",
+            analyzedCount = 5,
+            overallSummary = "OS 报告",
+            weakAreas = emptyList(),
+            studyPlan = emptyList(),
+            scopeKey = "bank:os",
+            bankIds = listOf("os")
+        )
+        val rBankB = com.yiqiu.shirohaquiz.ai.diagnosis.WeaknessDiagnosisReport(
+            id = "r_b",
+            createdAt = 300L,
+            scopeLabel = "计算机网络",
+            analyzedCount = 4,
+            overallSummary = "Net 报告",
+            weakAreas = emptyList(),
+            studyPlan = emptyList(),
+            scopeKey = "bank:net",
+            bankIds = listOf("net")
+        )
+        val rLegacy = com.yiqiu.shirohaquiz.ai.diagnosis.WeaknessDiagnosisReport(
+            id = "r_legacy",
+            createdAt = 100L,
+            scopeLabel = "数据结构",
+            analyzedCount = 3,
+            overallSummary = "旧报告",
+            weakAreas = emptyList(),
+            studyPlan = emptyList()
+        )
+        WeaknessReportStore.save(context, rBankA)
+        WeaknessReportStore.save(context, rBankB)
+        WeaknessReportStore.save(context, rLegacy)
+        val loaded = WeaknessReportStore.loadAll(context)
+        assertEquals("r_a", WeaknessReportStore.findLatestForScope(loaded, "bank:os", "操作系统")?.id)
+        assertEquals("r_b", WeaknessReportStore.findLatestForScope(loaded, "bank:net", "计算机网络")?.id)
+        assertEquals("r_legacy", WeaknessReportStore.findLatestForScope(loaded, "bank:ds", "数据结构")?.id)
+        assertNull(WeaknessReportStore.findLatestForScope(loaded, "bank:other", "不存在的题库"))
+        assertEquals("r_a", WeaknessReportStore.findLatestForBanks(context, setOf("os"), setOf("操作系统"))?.id)
+        assertEquals(listOf("os"), loaded.first { it.id == "r_a" }.bankIds)
     }
 }

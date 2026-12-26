@@ -40,7 +40,9 @@ internal data class WeaknessSnapshot(
     val repeatMissTotal: Int,
     val withNotesCount: Int,
     val rankedItems: List<WeaknessQuestionItem>,
-    val chapterDistribution: Map<String, Int>
+    val chapterDistribution: Map<String, Int>,
+    val scopeKey: String = "",
+    val bankIds: List<String> = emptyList()
 ) {
     fun toPayloadJson(): JSONObject = JSONObject()
         .put("scope", scopeLabel)
@@ -97,12 +99,16 @@ internal data class WeaknessDiagnosisReport(
     val analyzedCount: Int,
     val overallSummary: String,
     val weakAreas: List<WeakAreaItem>,
-    val studyPlan: List<String>
+    val studyPlan: List<String>,
+    val scopeKey: String = "",
+    val bankIds: List<String> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("createdAt", createdAt)
         .put("scopeLabel", scopeLabel)
+        .put("scopeKey", scopeKey)
+        .put("bankIds", JSONArray(bankIds))
         .put("analyzedCount", analyzedCount)
         .put("overallSummary", overallSummary)
         .put(
@@ -142,6 +148,8 @@ internal data class WeaknessDiagnosisReport(
             }
             val planArr = obj.optJSONArray("studyPlan") ?: JSONArray()
             val plan = (0 until planArr.length()).map { planArr.optString(it).trim() }.filter { it.isNotBlank() }
+            val bankIdsArr = obj.optJSONArray("bankIds") ?: JSONArray()
+            val parsedBankIds = (0 until bankIdsArr.length()).map { bankIdsArr.optString(it).trim() }.filter { it.isNotBlank() }
             WeaknessDiagnosisReport(
                 id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
                 createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
@@ -149,7 +157,9 @@ internal data class WeaknessDiagnosisReport(
                 analyzedCount = obj.optInt("analyzedCount", 0),
                 overallSummary = obj.optString("overallSummary"),
                 weakAreas = areas,
-                studyPlan = plan
+                studyPlan = plan,
+                scopeKey = obj.optString("scopeKey").trim(),
+                bankIds = parsedBankIds
             )
         }.getOrNull()
     }
@@ -172,7 +182,8 @@ internal object WeaknessAggregator {
         scopeLabel: String,
         banks: List<QuizBank>,
         wrongBook: List<WrongQuestionEntry>,
-        records: List<StudyRecord>
+        records: List<StudyRecord>,
+        scopeKey: String = ""
     ): WeaknessSnapshot {
         val bankMap = banks.associateBy { it.id }
         val bankIds = bankMap.keys
@@ -242,7 +253,9 @@ internal object WeaknessAggregator {
             repeatMissTotal = repeatMissByKey.values.sum(),
             withNotesCount = withNotes,
             rankedItems = ranked,
-            chapterDistribution = chapterCounts
+            chapterDistribution = chapterCounts,
+            scopeKey = scopeKey,
+            bankIds = banks.map { it.id }
         )
     }
 
@@ -286,14 +299,23 @@ internal object WeaknessAggregator {
             PromptTask.DIAGNOSE.compose(rules)
         }
         val response = requestJson(systemPrompt, snapshot.toPayloadJson().toString())
-        return parseDiagnosisReport(response, snapshot.scopeLabel, snapshot.rankedItems.size, validKeys)
+        return parseDiagnosisReport(
+            root = response,
+            scopeLabel = snapshot.scopeLabel,
+            analyzedCount = snapshot.rankedItems.size,
+            validKeys = validKeys,
+            scopeKey = snapshot.scopeKey,
+            bankIds = snapshot.bankIds
+        )
     }
 
     internal fun parseDiagnosisReport(
         root: JSONObject,
         scopeLabel: String,
         analyzedCount: Int,
-        validKeys: Set<String>
+        validKeys: Set<String>,
+        scopeKey: String = "",
+        bankIds: List<String> = emptyList()
     ): WeaknessDiagnosisReport {
         val areasArr = root.optJSONArray("weakAreas") ?: JSONArray()
         val areas = buildList {
@@ -326,7 +348,9 @@ internal object WeaknessAggregator {
             analyzedCount = analyzedCount,
             overallSummary = root.optString("overallSummary").trim().ifBlank { "已完成薄弱点诊断，请查看下方重点模块。" },
             weakAreas = areas,
-            studyPlan = plan
+            studyPlan = plan,
+            scopeKey = scopeKey,
+            bankIds = bankIds
         )
     }
 }
