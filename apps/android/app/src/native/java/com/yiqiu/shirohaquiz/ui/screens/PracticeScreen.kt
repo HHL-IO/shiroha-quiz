@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -432,11 +433,17 @@ fun PracticeScreen(
         }
     }
 
+    var stickyPracticeBar: StickyPracticeBarState? = null
     Column(
         modifier = Modifier
             .fillMaxSize()
             .testTag("practice_viewport")
             .onSizeChanged { practiceViewportHeight = it.height }
+    ) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth()
             .verticalScroll(screenScrollState)
             .padding(
                 start = ShirohaSpacing.Xl,
@@ -1487,41 +1494,69 @@ fun PracticeScreen(
                     )
                 )
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionPillButton(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    "上一题",
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    fillWidthContent = true,
-                    enabled = canGoPreviousPractice,
-                    onClick = { goPreviousPractice() }
-                )
-                ActionPillButton(
-                    Icons.AutoMirrored.Rounded.ArrowForward,
-                    when {
-                        isResolvingUnsubmitted && nextUnsubmittedIndex != null -> "下一道未提交（$unsubmittedCount）"
-                        isResolvingUnsubmitted -> "当前题未提交"
-                        shouldOfferUnsubmittedCompletion -> "补答未提交（$unsubmittedCount）"
+            if (!isPracticeComplete) {
+                stickyPracticeBar = StickyPracticeBarState(
+                    canPrevious = canGoPreviousPractice,
+                    onPrevious = { goPreviousPractice() },
+                    middleLabel = when {
+                        isReciteMode -> "答题卡"
+                        isBatchBeforeSubmit && batchMissingAnswerAiRunning -> "获取参考中"
+                        isBatchBeforeSubmit -> "提交本组"
+                        isBatchSubmitted && canStartNextBatchGroup -> "下一组"
+                        isBatchSubmitted -> "完成练习"
+                        shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> "完成练习"
+                        isSubmitted -> "已提交"
+                        else -> "提交答案"
+                    },
+                    middlePrimary = when {
+                        isReciteMode -> false
+                        isBatchBeforeSubmit -> true
+                        isBatchSubmitted -> true
+                        shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> true
+                        else -> !isSubmitted
+                    },
+                    middleEnabled = when {
+                        isReciteMode -> true
+                        isBatchBeforeSubmit -> !batchMissingAnswerAiRunning
+                        isBatchSubmitted -> true
+                        shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> true
+                        else -> !isSubmitted && currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING
+                    },
+                    onMiddle = {
+                        when {
+                            isReciteMode -> showPracticeAnswerSheet = true
+                            isBatchBeforeSubmit -> {
+                                if (batchDraftAnsweredCount < batchGroupTotal) {
+                                    showBatchSubmitConfirm = true
+                                } else {
+                                    submitPracticeBatchWithMissingAnswerAi()
+                                }
+                            }
+                            isBatchSubmitted -> {
+                                if (canStartNextBatchGroup) {
+                                    QuizRepository.startNextPracticeBatchGroup()
+                                    batchReviewWrongOnly = false
+                                    isPracticeProgressExpanded = true
+                                } else {
+                                    QuizRepository.completePracticeSession()
+                                }
+                            }
+                            shouldOfferUnsubmittedCompletion || isResolvingUnsubmitted -> showUnsubmittedCompleteConfirm = true
+                            !isSubmitted -> submitCurrentPracticeQuestion()
+                        }
+                    },
+                    nextLabel = when {
+                        isResolvingUnsubmitted && nextUnsubmittedIndex != null -> "下一未答"
+                        isResolvingUnsubmitted -> "未提交"
+                        shouldOfferUnsubmittedCompletion -> "补答($unsubmittedCount)"
                         else -> "下一题"
                     },
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    fillWidthContent = true,
-                    enabled = when {
+                    canNext = when {
                         isResolvingUnsubmitted -> nextUnsubmittedIndex != null
                         shouldOfferUnsubmittedCompletion -> firstUnsubmittedIndex != null
                         else -> canGoNextPractice
                     },
-                    onClick = {
+                    onNext = {
                         when {
                             isResolvingUnsubmitted -> goToNextUnsubmittedQuestion()
                             shouldOfferUnsubmittedCompletion -> startUnsubmittedReview()
@@ -1842,6 +1877,83 @@ fun PracticeScreen(
             )
         }
     }
+    }
+    stickyPracticeBar?.let { bar ->
+        PracticeStickyBottomBar(bar)
+    }
+    }
+}
+
+private data class StickyPracticeBarState(
+    val canPrevious: Boolean,
+    val onPrevious: () -> Unit,
+    val middleLabel: String,
+    val middlePrimary: Boolean,
+    val middleEnabled: Boolean,
+    val onMiddle: () -> Unit,
+    val nextLabel: String,
+    val canNext: Boolean,
+    val onNext: () -> Unit
+)
+
+@Composable
+private fun PracticeStickyBottomBar(state: StickyPracticeBarState) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = ShirohaColors.BottomBar,
+        tonalElevation = 0.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 1.dp, color = ShirohaColors.LineSoft)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = ShirohaSpacing.Lg, vertical = ShirohaSpacing.Sm),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        text = "上一题",
+                        primary = false,
+                        enabled = state.canPrevious,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        fillWidthContent = true,
+                        onClick = state.onPrevious
+                    )
+                    ActionPillButton(
+                        icon = Icons.Rounded.CheckCircle,
+                        text = state.middleLabel,
+                        primary = state.middlePrimary,
+                        enabled = state.middleEnabled,
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .height(48.dp),
+                        fillWidthContent = true,
+                        onClick = state.onMiddle
+                    )
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                        text = state.nextLabel,
+                        primary = false,
+                        enabled = state.canNext,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                        fillWidthContent = true,
+                        onClick = state.onNext
+                    )
+                }
+            }
+        }
     }
 }
 

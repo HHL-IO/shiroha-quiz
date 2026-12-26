@@ -96,12 +96,27 @@ internal fun OptionRichText(text: String, style: TextStyle, color: Color, modifi
 
 @Composable
 internal fun <T> ChoiceLayout(items: List<T>, text: (T) -> String, content: @Composable (T) -> Unit) {
-    if (items.size < 2 || !items.all { OptionPictures.has(text(it)) && OptionPictures.plain(text(it)).isBlank() }) {
+    val allPureImages = items.size >= 2 && items.all { OptionPictures.has(text(it)) && OptionPictures.plain(text(it)).isBlank() }
+    val allShortPlainText = items.size in 2..6 && items.all {
+        val raw = text(it).trim()
+        raw.isNotEmpty() &&
+            !OptionPictures.has(raw) &&
+            !raw.contains("$$") &&
+            !raw.contains("\n") &&
+            raw.length <= 18
+    }
+    if (!allPureImages && !allShortPlainText) {
         items.forEach { content(it) }
         return
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 280.dp && androidx.compose.ui.platform.LocalDensity.current.fontScale <= 1.25f) 2 else 1
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val minWidthForTwoCols = if (allPureImages) 280.dp else 560.dp
+        val columns = if (maxWidth >= minWidthForTwoCols && fontScale <= 1.25f) 2 else 1
+        if (columns == 1) {
+            items.forEach { content(it) }
+            return@BoxWithConstraints
+        }
         Column {
             items.chunked(columns).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

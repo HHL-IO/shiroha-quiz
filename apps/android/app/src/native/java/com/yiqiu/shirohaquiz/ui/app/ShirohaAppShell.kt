@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Insights
@@ -272,8 +273,10 @@ fun ShirohaAppShell() {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Keep portrait 8.8-inch tablets (~600-800dp wide) on a thumb-reachable bottom bar;
+        // use side rail in landscape tablets or extra-wide windows.
         val useSideNavigation = QuizRepository.tabletSideNavigationEnabled &&
-            maxWidth >= 600.dp &&
+            ((maxWidth >= 600.dp && maxWidth > maxHeight) || maxWidth >= 840.dp) &&
             maxHeight >= 480.dp
 
         Scaffold(
@@ -301,25 +304,31 @@ fun ShirohaAppShell() {
                             containerColor = ShirohaColors.BottomBar,
                             tonalElevation = 0.dp
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        horizontal = ShirohaDimens.BottomBarHorizontalPadding,
-                                        vertical = ShirohaDimens.BottomBarVerticalPadding
-                                    ),
-                                horizontalArrangement = Arrangement.spacedBy(ShirohaDimens.BottomNavItemGap),
-                                verticalAlignment = Alignment.CenterVertically
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
                             ) {
-                                MainTab.entries.filter { it.showInBottomBar }.forEach { tab ->
-                                    ShirohaBottomNavItem(
-                                        tab = tab,
-                                        selected = selectedRootTab == tab,
-                                        modifier = Modifier.weight(1f),
-                                        onClick = {
-                                            if (currentTab != tab) navigateRoot(tab)
-                                        }
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .widthIn(max = 560.dp)
+                                        .fillMaxWidth()
+                                        .padding(
+                                            horizontal = ShirohaDimens.BottomBarHorizontalPadding,
+                                            vertical = ShirohaDimens.BottomBarVerticalPadding
+                                        ),
+                                    horizontalArrangement = Arrangement.spacedBy(ShirohaDimens.BottomNavItemGap),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MainTab.entries.filter { it.showInBottomBar }.forEach { tab ->
+                                        ShirohaBottomNavItem(
+                                            tab = tab,
+                                            selected = selectedRootTab == tab,
+                                            modifier = Modifier.weight(1f),
+                                            onClick = {
+                                                if (currentTab != tab) navigateRoot(tab)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -358,11 +367,15 @@ fun ShirohaAppShell() {
                                     ShirohaColors.BgGradientBottom
                                 )
                             )
-                        )
+                        ),
+                    contentAlignment = Alignment.TopCenter
                 ) {
                     AnimatedContent(
                     targetState = currentTab,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .fillMaxHeight(),
                     transitionSpec = {
                         (fadeIn(
                             animationSpec = tween(durationMillis = ShirohaMotion.PageTransitionMillis, easing = ShirohaPageEaseOut)
