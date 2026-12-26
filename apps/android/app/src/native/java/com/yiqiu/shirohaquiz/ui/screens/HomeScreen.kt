@@ -105,7 +105,7 @@ fun HomeScreen(
                 )
         ) {
             ShirohaHeader(
-                kicker = "Shiroha Quiz",
+                kicker = "Shiroha Quiz+",
                 title = "首页",
                 subtitle = ""
             )

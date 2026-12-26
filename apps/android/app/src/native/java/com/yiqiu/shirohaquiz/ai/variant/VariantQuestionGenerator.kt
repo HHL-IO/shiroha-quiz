@@ -51,7 +51,7 @@ internal object VariantQuestionGenerator {
                 }
             )
         val rules = """
-你是 Shiroha Quiz 的「举一反三」变式题生成助手。
+你是 Shiroha Quiz+ 的「举一反三」变式题生成助手。
 严格要求：
 1. 只返回纯 JSON 对象，不要 Markdown 代码块，不要额外解释。
 2. 生成恰好 $targetCount 道高质量同类变式题：围绕原题核心考点与易错点换场景/换问法/换干扰项，禁止照抄原题。

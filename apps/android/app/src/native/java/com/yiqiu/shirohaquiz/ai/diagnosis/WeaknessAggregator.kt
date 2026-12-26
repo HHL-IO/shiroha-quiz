@@ -260,7 +260,7 @@ internal object WeaknessAggregator {
         require(snapshot.rankedItems.isNotEmpty()) { "当前范围内暂无错题可供诊断。" }
         val validKeys = snapshot.rankedItems.map { it.key }.toSet()
         val rules = """
-你是 Shiroha Quiz 的学习薄弱点诊断助手。
+你是 Shiroha Quiz+ 的学习薄弱点诊断助手。
 严格要求：
 1. 只返回纯 JSON 对象，不要 Markdown 代码块，不要额外解释。
 2. questionKeys 必须原样使用输入中的 key 字段，不得编造不存在的 key。

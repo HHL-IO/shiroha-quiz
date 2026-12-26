@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +22,9 @@ import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
+
+private const val SHIROHA_PLUS_REPO_URL = "https://github.com/HHL-IO/shiroha-quiz"
+private const val UPSTREAM_REPO_URL = "https://github.com/reiqr/shiroha-quiz"
 
 @Composable
 fun AboutScreen(
@@ -36,8 +40,8 @@ fun AboutScreen(
     ) {
         ShirohaHeader(
             kicker = "About",
-            title = "关于 Shiroha Quiz",
-            subtitle = "Android v${BuildConfig.VERSION_NAME} · 统一版 v${BuildConfig.UNIFIED_VERSION}"
+            title = "关于 Shiroha Quiz+",
+            subtitle = "Android v${BuildConfig.VERSION_NAME} · 基于 Shiroha Quiz v${BuildConfig.UNIFIED_VERSION}"
         )
 
         GlassCard {
@@ -48,17 +52,17 @@ fun AboutScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "https://github.com/reiqr/shiroha-quiz",
+                text = SHIROHA_PLUS_REPO_URL,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary
             )
             Spacer(Modifier.height(10.dp))
             ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                text = "打开 GitHub 项目页",
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                text = "打开 Shiroha Quiz+ 项目页",
                 primary = true,
                 modifier = Modifier.height(42.dp),
-                onClick = { uriHandler.openUri("https://github.com/reiqr/shiroha-quiz") }
+                onClick = { uriHandler.openUri(SHIROHA_PLUS_REPO_URL) }
             )
         }
 
@@ -70,7 +74,7 @@ fun AboutScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Shiroha Quiz 是一个面向本地题库导入、练习、考试、错题复习和学习记录管理的刷题工具。原生安卓版本重点优化移动端操作体验、题库编辑和本地数据管理。",
+                text = "Shiroha Quiz+ 是基于 Shiroha Quiz 独立维护的原生 Android 增强版，面向平板与手机日常刷题体验，新增 AI 题库整理、薄弱点诊断、AI 举一反三、错题随机乱序、背题 Anki 闪卡遮罩、平板横屏双栏适配与局域网无服务器双向同步等功能。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -78,15 +82,23 @@ fun AboutScreen(
 
         GlassCard {
             Text(
-                text = "开源与数据",
+                text = "开源协议、致谢与数据",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "题库、错题本和学习记录默认保存在本机。发布包不应包含用户本地导入数据。",
+                text = "本项目遵循 GPL-3.0 开源协议，致谢上游原项目 reiqr/shiroha-quiz。题库、错题本和学习记录默认保存在本机，导出备份格式与原版 Shiroha Quiz 保持兼容。发布包不包含用户本地导入数据。",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(10.dp))
+            ActionPillButton(
+                icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                text = "访问上游原项目 (Shiroha Quiz)",
+                primary = false,
+                modifier = Modifier.height(42.dp),
+                onClick = { uriHandler.openUri(UPSTREAM_REPO_URL) }
             )
         }
 

@@ -1,4 +1,4 @@
-# Shiroha Quiz — Android 工程
+# Shiroha Quiz+ — Android 工程
 
 ## Android 构建入口
 
@@ -25,7 +25,7 @@ bash ./gradlew assembleNativeDebug   # 原生 Compose
 .\gradlew.bat :app:assembleNativeRelease
 ```
 
-正式构建默认使用离线 KaTeX，需要配置 Release 签名。构建成功后，命名后的 APK 导出到 `app/build/outputs/shiroha-quiz/`。RaTeX、KaTeX 对照包和 Lite 参数见 [公式引擎对照测试说明](../../test/android-katex/README.md)，签名和发布说明见 [根目录 README](../../README.md)。
+正式构建默认使用离线 KaTeX，需要配置 Release 签名。构建成功后，命名后的 APK 导出到 `app/build/outputs/shiroha-quiz/Shiroha-Quiz-Plus-v*-native-release.apk`。RaTeX、KaTeX 对照包和 Lite 参数见 [公式引擎对照测试说明](../../test/android-katex/README.md)，签名和发布说明见 [根目录 README](../../README.md)。
 
 功能、页面状态和构建与公开下载版本的区别见 [原生开发进度](../../docs/native/原生开发进度.md)。
 

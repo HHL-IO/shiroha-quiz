@@ -44,7 +44,7 @@ android {
             versionName = when {
                 latexComparison != null -> "0.9.29-$latexComparison-test-builtin"
                 noRatex -> "0.9.29-lite"
-                else -> "0.9.29"
+                else -> "0.9.29-plus"
             }
             applicationIdSuffix = if (latexComparison != null) ".$latexComparison.test" else ".plus"
         }
@@ -143,7 +143,7 @@ val exportNativeReleaseApk by tasks.registering(Copy::class) {
     val nativeVersionName = android.productFlavors.getByName("native").versionName
     from(layout.buildDirectory.file("outputs/apk/native/release/app-native-release.apk"))
     into(layout.buildDirectory.dir("outputs/shiroha-quiz"))
-    rename { "Shiroha-Quiz-v$nativeVersionName-native-release.apk" }
+    rename { "Shiroha-Quiz-Plus-v$nativeVersionName-native-release.apk" }
 }
 
 afterEvaluate {

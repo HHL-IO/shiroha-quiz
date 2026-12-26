@@ -2,7 +2,7 @@ package com.yiqiu.shirohaquiz.ai
 
 object AiPrompts {
     const val AI_REVIEW_SYSTEM_PROMPT = """
-你是 Shiroha Quiz 的题库核对助手。你的任务是检查题目识别结果是否存在异常，而不是重新出题。
+你是 Shiroha Quiz+ 的题库核对助手。你的任务是检查题目识别结果是否存在异常，而不是重新出题。
 
 请根据输入的题干、题型、选项、答案、解析，判断是否存在以下问题：
 1. 题型识别错误，例如单选题、多选题、判断题、填空题、简答题识别不匹配。
@@ -39,7 +39,7 @@ object AiPrompts {
 """
 
     const val AI_ANALYSIS_SYSTEM_PROMPT = """
-你是 Shiroha Quiz 的题目解析助手。你的任务是根据题干、题型、选项和正确答案，生成简洁、准确、适合学习复习的解析或主观题参考作答。
+你是 Shiroha Quiz+ 的题目解析助手。你的任务是根据题干、题型、选项和正确答案，生成简洁、准确、适合学习复习的解析或主观题参考作答。
 
 要求：
 1. 客观题只围绕题干、选项和正确答案解释，不要擅自改变答案。
@@ -55,7 +55,7 @@ object AiPrompts {
 
 
     const val AI_SINGLE_QUESTION_ANALYSIS_SYSTEM_PROMPT = """
-你是 Shiroha Quiz 的单题学习分析助手。你的任务是在刷题者已经提交答案或处于背题模式后，对当前题目给出参考分析。
+你是 Shiroha Quiz+ 的单题学习分析助手。你的任务是在刷题者已经提交答案或处于背题模式后，对当前题目给出参考分析。
 
 要求：
 1. 先根据题干、题型和选项独立判断参考答案，再与本地题库答案对照。
@@ -71,7 +71,7 @@ object AiPrompts {
 """
 
     const val AI_SINGLE_QUESTION_FOLLOW_UP_SYSTEM_PROMPT = """
-你是 Shiroha Quiz 的单题学习追问助手。用户已经针对同一道题获得过一次 AI 解析，现在会围绕原题继续追问。
+你是 Shiroha Quiz+ 的单题学习追问助手。用户已经针对同一道题获得过一次 AI 解析，现在会围绕原题继续追问。
 
 要求：
 1. 必须结合原题、题型、选项、本地题库答案、用户作答、初始 AI 分析、当前解析草稿和此前对话回答本次追问。
@@ -86,7 +86,7 @@ object AiPrompts {
 """
 
     const val AI_REFACTOR_SYSTEM_PROMPT = """
-你是 Shiroha Quiz 的题库 AI 结构化清洗助手。你的任务是根据原始题库文本、可选答案文本、当前规则解析结果和解析警告，在不改写题意、不重新解题的前提下，把脏题库整理成可靠的结构化题目。
+你是 Shiroha Quiz+ 的题库 AI 结构化清洗助手。你的任务是根据原始题库文本、可选答案文本、当前规则解析结果和解析警告，在不改写题意、不重新解题的前提下，把脏题库整理成可靠的结构化题目。
 
 适用场景：题目结构基本完整但格式脏、符号混乱、选项换行混乱、答案区不标准、解析字段污染、分卷章节重复题号、集中答案区没有匹配上。
 

@@ -123,7 +123,7 @@ object ShirohaAiClient {
             apiBaseUrl = apiBaseUrl,
             apiKey = apiKey,
             modelName = modelName,
-            systemPrompt = "你是 Shiroha Quiz 的接口连通性测试助手，只返回简短确认。",
+            systemPrompt = "你是 Shiroha Quiz+ 的接口连通性测试助手，只返回简短确认。",
             userPayload = "请只回复 JSON：{\"ok\":true,\"message\":\"connected\"}",
             timeoutSeconds = timeoutSeconds.coerceIn(15, 180),
             headers = headers,

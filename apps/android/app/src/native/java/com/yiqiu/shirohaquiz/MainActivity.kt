@@ -170,6 +170,7 @@ private fun ShirohaSplashArtwork(progress: Float) {
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = Color(0xFF3D6096))) { append("Shiroha") }
                     withStyle(SpanStyle(color = Color(0xFFDF8CA9))) { append("Quiz") }
+                    withStyle(SpanStyle(color = Color(0xFF3D6096))) { append("+") }
                 },
                 fontSize = titleSize,
                 letterSpacing = (-1.8).sp,

@@ -200,7 +200,7 @@ fun MeScreen(
                 Spacer(Modifier.height(ShirohaSpacing.Xs))
                 FeaturePlanStrip(
                     icon = Icons.Rounded.Description,
-                    title = "关于 Shiroha Quiz",
+                    title = "关于 Shiroha Quiz+",
                     desc = "版本、项目与开源信息。",
                     onClick = onOpenAbout
                 )

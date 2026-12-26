@@ -59,7 +59,7 @@ internal class LanSyncClient {
             val text = res.body?.string().orEmpty()
             if (!res.isSuccessful) throw IOException("连接失败 (HTTP ${res.code})")
             val json = JSONObject(text)
-            if (json.optString("app") != "ShirohaQuiz") throw IOException("目标设备不是 Shiroha Quiz。")
+            if (json.optString("app") != "ShirohaQuiz") throw IOException("目标设备不是 Shiroha Quiz+。")
             return LanPingResult(
                 deviceId = json.getString("deviceId"),
                 deviceName = json.optString("deviceName", "未知设备")

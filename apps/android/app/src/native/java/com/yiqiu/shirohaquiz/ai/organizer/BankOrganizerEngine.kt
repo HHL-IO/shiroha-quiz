@@ -310,7 +310,7 @@ internal object BankOrganizerEngine {
         overrides: Map<PromptTask, String>?
     ): String {
         val rules = """
-你是 Shiroha Quiz 的题库整理与排序助手。
+你是 Shiroha Quiz+ 的题库整理与排序助手。
 严格要求：
 1. 只返回纯 JSON 对象，不要 Markdown 代码块，不要额外解释。
 2. 禁止修改原题干、选项或答案；只给出章节归类、知识点标签、难度、建议顺序号和重复题分组。
