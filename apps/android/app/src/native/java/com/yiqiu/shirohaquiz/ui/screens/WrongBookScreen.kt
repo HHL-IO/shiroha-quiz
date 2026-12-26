@@ -404,16 +404,7 @@ fun WrongBookScreen(
             EmptyStateIllustration(
                 title = "错题本还是空的",
                 message = "继续练习或考试后，错题会自动进入这里。",
-                imageRes = R.drawable.illus_wrongbook_hint_webp,
-                action = {
-                    Spacer(Modifier.height(12.dp))
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        text = "返回首页",
-                        primary = false,
-                        onClick = onBack
-                    )
-                }
+                imageRes = R.drawable.illus_wrongbook_hint_webp
             )
         }
 

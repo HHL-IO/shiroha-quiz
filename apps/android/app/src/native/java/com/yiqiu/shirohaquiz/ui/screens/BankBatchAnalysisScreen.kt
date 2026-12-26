@@ -63,7 +63,6 @@ internal fun BankBatchAnalysisScreen(bankId: String?, onBack: () -> Unit, onOpen
     if (bank == null) {
         Column {
             NoticeCard("找不到需要处理的题库。")
-            TextButton(onClick = onBack) { Text("返回") }
         }
         return
     }
@@ -167,7 +166,6 @@ internal fun BankBatchAnalysisScreen(bankId: String?, onBack: () -> Unit, onOpen
         modifier = Modifier.fillMaxSize().padding(ShirohaDimens.PageHorizontalPadding),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)
     ) {
-        TextButton(onClick = onBack) { Text("返回题库") }
         ShirohaHeader(kicker = "", title = "批量补解析", subtitle = bank.name)
         GlassCard {
             Text(

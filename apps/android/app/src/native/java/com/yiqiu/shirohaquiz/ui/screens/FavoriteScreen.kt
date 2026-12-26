@@ -130,17 +130,7 @@ fun FavoriteScreen(
             EmptyStateIllustration(
                 title = "收藏夹为空",
                 message = "练习时点星标，即可收藏重点题。",
-                imageRes = R.drawable.illus_favorite_hint_webp,
-                action = {
-                    Spacer(Modifier.height(12.dp))
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        text = "返回首页",
-                        primary = false,
-                        modifier = Modifier.height(44.dp),
-                        onClick = onBack
-                    )
-                }
+                imageRes = R.drawable.illus_favorite_hint_webp
             )
         }
 
@@ -236,16 +226,6 @@ fun FavoriteScreen(
                             onGoPractice()
                         }
                     }
-                )
-                ActionPillButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    text = "返回",
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(50.dp),
-                    fillWidthContent = true,
-                    onClick = onBack
                 )
             }
         }

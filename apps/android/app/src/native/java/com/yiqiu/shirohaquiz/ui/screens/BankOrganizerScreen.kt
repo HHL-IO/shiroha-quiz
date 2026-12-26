@@ -69,7 +69,6 @@ internal fun BankOrganizerScreen(
     if (bank == null) {
         Column(Modifier.padding(ShirohaSpacing.Xl), verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)) {
             NoticeCard("找不到需要整理的题库。")
-            TextButton(onClick = onBack) { Text("返回") }
         }
         return
     }

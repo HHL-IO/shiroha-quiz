@@ -172,7 +172,6 @@ fun WebDavBackupScreen(onBack: () -> Unit) {
             }
         }
         key(settings) { WebDavAutoBackupCard(enabled = !busy) }
-        TextButton(onClick = onBack) { Text("返回数据管理") }
     }
     prepared?.let { value ->
         if (!confirmOverwrite) AlertDialog(onDismissRequest = { manager.discardPreparedRestore() }, title = { Text("确认恢复方式") },

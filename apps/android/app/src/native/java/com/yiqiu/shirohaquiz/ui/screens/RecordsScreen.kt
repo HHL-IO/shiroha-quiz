@@ -175,14 +175,6 @@ fun RecordsScreen(
                     imageRes = R.drawable.illus_rest_state_webp,
                     action = { Spacer(Modifier.height(12.dp)) }
                 )
-                GlassCard {
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        text = "返回",
-                        primary = false,
-                        onClick = onBack
-                    )
-                }
             }
 
             if (records.isNotEmpty()) {

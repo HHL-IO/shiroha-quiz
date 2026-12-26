@@ -3487,12 +3487,6 @@ private fun NativeQuestionReviewScreen(
                 title = "沉浸核对",
                 subtitle = "当前没有可核对的题目。"
             )
-            ActionPillButton(
-                icon = Icons.Rounded.ArrowBack,
-                text = "返回导入页",
-                primary = false,
-                onClick = onBack
-            )
         }
         return
     }
@@ -3597,12 +3591,6 @@ private fun NativeQuestionReviewScreen(
         }
 
         if (activeFilter != ReviewFilter.ALL && visibleIndices.isEmpty()) {
-            ActionPillButton(
-                icon = Icons.Rounded.ArrowBack,
-                text = "返回导入页",
-                primary = false,
-                onClick = onBack
-            )
             return@Column
         }
 

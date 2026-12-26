@@ -214,14 +214,6 @@ fun StandardImportFormatScreen(
                 )
             }
         }
-
-        ActionPillButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            text = "返回设置",
-            primary = false,
-            modifier = Modifier.height(42.dp),
-            onClick = onBack
-        )
     }
 }
 
@@ -301,13 +293,6 @@ private fun LocalMarkdownDocumentScreen(
 
         item {
             Spacer(Modifier.height(6.dp))
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                text = "返回标准导入格式",
-                primary = false,
-                modifier = Modifier.height(42.dp),
-                onClick = onBack
-            )
         }
     }
 }

@@ -74,7 +74,6 @@ internal fun BankChapterScreen(
         modifier = Modifier.fillMaxSize().padding(ShirohaDimens.PageHorizontalPadding),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)
     ) {
-        TextButton(onClick = onBack) { Text("返回题库") }
         ShirohaHeader(kicker = "", title = "章节管理", subtitle = bank.name)
         TextButton(onClick = {
             chapterName = ""
@@ -233,8 +232,7 @@ private fun ChapterAssignmentScreen(
         modifier = Modifier.fillMaxSize().padding(ShirohaDimens.PageHorizontalPadding),
         verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Md)
     ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            TextButton(onClick = onBack) { Text("返回章节") }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { showRange = true }, enabled = bank.questions.isNotEmpty()) {
                 Text("按题号选择")
             }

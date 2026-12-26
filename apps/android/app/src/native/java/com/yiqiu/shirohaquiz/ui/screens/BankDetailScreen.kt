@@ -130,14 +130,6 @@ fun BankDetailScreen(
                     Spacer(Modifier.height(12.dp))
                 }
             )
-            GlassCard {
-                ActionPillButton(
-                    icon = Icons.Rounded.Done,
-                    text = "返回",
-                    primary = true,
-                    onClick = onBack
-                )
-            }
             return
         }
 
@@ -327,13 +319,6 @@ private fun SlashedQuestionListCard(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            ActionPillButton(
-                icon = Icons.Rounded.Done,
-                text = "返回",
-                primary = false,
-                modifier = Modifier.height(42.dp),
-                onClick = onBack
-            )
         }
         Spacer(Modifier.height(12.dp))
         if (slashed.isEmpty()) {

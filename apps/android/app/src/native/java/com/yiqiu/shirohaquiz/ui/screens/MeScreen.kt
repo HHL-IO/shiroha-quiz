@@ -327,7 +327,6 @@ fun DataManagementScreen(
             Spacer(Modifier.height(10.dp))
             FeaturePlanStrip(icon = Icons.Rounded.Sync, title = "局域网同步", desc = "无服务器 · 配对一次后同网段自动同步。", onClick = onOpenLanSync)
         }
-        BackToSettingsButton(onBack = onBack)
     }
 
     if (showBankExportDialog) {
@@ -605,7 +604,6 @@ fun AppearancePreferenceScreen(
             )
         }
 
-        BackToSettingsButton(onBack = onBack)
     }
 }
 
@@ -758,7 +756,6 @@ fun WrongBookPreferenceScreen(
             )
         }
 
-        BackToSettingsButton(onBack = onBack)
     }
 }
 
@@ -935,7 +932,6 @@ fun PracticePreferenceScreen(
             )
         }
 
-        BackToSettingsButton(onBack = onBack)
     }
 
 }
@@ -962,7 +958,6 @@ fun AiSettingsScreen(
         AiSettingsPanel(context = context)
         PromptSettings()
 
-        BackToSettingsButton(onBack = onBack)
     }
 }
 
@@ -1545,19 +1540,6 @@ private fun FeaturePlanStrip(
     }
 }
 
-
-@Composable
-private fun BackToSettingsButton(
-    onBack: () -> Unit
-) {
-    ActionPillButton(
-        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-        text = "返回设置",
-        primary = false,
-        modifier = Modifier.height(42.dp),
-        onClick = onBack
-    )
-}
 
 private fun readBytesFromUri(context: Context, uri: Uri): ByteArray? {
     return runCatching {

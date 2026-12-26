@@ -248,7 +248,6 @@ internal fun StudyReport(entry: Int, pool: List<PracticeQuestionSource>, groups:
     LaunchedEffect(key) { profileList.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { back() }) { Text("‹ 返回") }
             Text(title,Modifier.weight(1f),style = MaterialTheme.typography.titleLarge)
             Text(if (all) "全部题库" else "${ids.size} 个题库",style = MaterialTheme.typography.labelMedium,color = accent)
         }

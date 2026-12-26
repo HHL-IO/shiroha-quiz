@@ -241,14 +241,6 @@ fun ExamScreen(
                 message = "当前考试支持单选、多选、判断、完形填空、填空和简答题。",
                 action = { Spacer(Modifier.height(14.dp)) }
             )
-            GlassCard {
-                ActionPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    text = "返回首页",
-                    primary = true,
-                    onClick = onBackHome
-                )
-            }
             return
         }
 
@@ -1359,7 +1351,6 @@ private fun FinishedExamPanel(
                 primary = false,
                 onClick = { recordId?.let(onOpenRecord) }
             )
-            ActionPillButton(Icons.Rounded.Timer, "返回首页", primary = false, onClick = onBackHome)
         }
     }
 }

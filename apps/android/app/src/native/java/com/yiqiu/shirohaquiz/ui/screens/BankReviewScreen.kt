@@ -105,12 +105,6 @@ fun BankReviewScreen(
                 message = "这份题库可能已经被删除或切换。",
                 imageRes = R.drawable.illus_empty_state_webp
             )
-            ActionPillButton(
-                icon = Icons.Rounded.ArrowBack,
-                text = "返回详情",
-                primary = false,
-                onClick = onBack
-            )
         }
         return
     }

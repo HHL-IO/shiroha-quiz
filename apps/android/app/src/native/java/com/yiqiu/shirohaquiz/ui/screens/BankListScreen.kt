@@ -354,18 +354,6 @@ fun BankListScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Start
-            ) {
-                ActionPillButton(
-                    icon = Icons.Rounded.ArrowBack,
-                    text = "返回首页",
-                    primary = false,
-                    modifier = Modifier.height(44.dp),
-                    onClick = onBack
-                )
-            }
             if (BuildConfig.DEBUG && BuildConfig.APPLICATION_ID.endsWith(".trial")) {
                 TextButton(onClick = { samples = true }) { Text("载入示例题库 · 4 库 80 题") }
             }

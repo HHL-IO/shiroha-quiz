@@ -111,15 +111,6 @@ fun QuestionSearchScreen(
             subtitle = "搜题干、选项、答案或解析。"
         )
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            ActionPillButton(
-                icon = Icons.Rounded.ArrowBack,
-                text = "返回题库管理",
-                primary = false,
-                onClick = onBack
-            )
-        }
-
         GlassCard(contentPadding = 16.dp) {
             Text(
                 text = "搜索范围",

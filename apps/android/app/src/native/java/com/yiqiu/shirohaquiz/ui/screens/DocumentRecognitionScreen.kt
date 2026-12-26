@@ -229,14 +229,6 @@ fun DocumentRecognitionScreen(
             text = "隐私提示：PDF 会上传至 MinerU 服务器处理。请勿上传含敏感、涉密或无权处理的文档。Token 仅加密保存在本机，不进入题库备份。",
             warning = false
         )
-
-        ActionPillButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            text = "返回",
-            primary = false,
-            modifier = Modifier.height(42.dp),
-            onClick = onBack
-        )
     }
 
     if (showPrivacyDialog) {

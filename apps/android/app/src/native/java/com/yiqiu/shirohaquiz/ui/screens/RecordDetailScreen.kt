@@ -75,14 +75,6 @@ fun RecordDetailScreen(
             item {
                 GlassCard { NoticeCard("没有找到这条学习记录。", warning = true) }
             }
-            item {
-                ActionPillButton(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    text = "返回记录",
-                    primary = false,
-                    onClick = onBack
-                )
-            }
         }
         return
     }
@@ -199,12 +191,6 @@ private fun RecordSummaryCard(
                 StatusChip(record.source, selected = true)
                 StatusChip(record.bankName)
             }
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                text = "返回",
-                primary = false,
-                onClick = onBack
-            )
         }
         Spacer(Modifier.height(12.dp))
         Text(

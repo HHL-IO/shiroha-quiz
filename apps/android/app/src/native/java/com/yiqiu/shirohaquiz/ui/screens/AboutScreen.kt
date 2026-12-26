@@ -101,13 +101,5 @@ fun AboutScreen(
                 onClick = { uriHandler.openUri(UPSTREAM_REPO_URL) }
             )
         }
-
-        ActionPillButton(
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            text = "返回设置",
-            primary = false,
-            modifier = Modifier.height(42.dp),
-            onClick = onBack
-        )
     }
 }

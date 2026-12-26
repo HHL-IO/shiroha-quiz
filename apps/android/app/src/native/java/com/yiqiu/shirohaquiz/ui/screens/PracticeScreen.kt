@@ -2437,13 +2437,6 @@ fun PracticeQuickEditScreen(
 
         if (question == null) {
             GlassCard { NoticeCard("当前没有可编辑的练习题。") }
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                text = "返回练习",
-                primary = false,
-                modifier = Modifier.height(44.dp),
-                onClick = onBack
-            )
             return
         }
 
@@ -3633,16 +3626,6 @@ private fun PracticeCompletionCard(
                     .height(42.dp),
                 fillWidthContent = true,
                 onClick = onOpenRecords
-            )
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                text = "返回设置",
-                primary = false,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                fillWidthContent = true,
-                onClick = onExit
             )
         }
     }
