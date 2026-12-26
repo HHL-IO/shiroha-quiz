@@ -54,6 +54,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import com.yiqiu.shirohaquiz.state.ChapterPracticeScope
 import com.yiqiu.shirohaquiz.ui.screens.BankBatchAnalysisScreen
 import com.yiqiu.shirohaquiz.ui.screens.BankOrganizerScreen
+import com.yiqiu.shirohaquiz.ui.screens.WeaknessDiagnosisScreen
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +118,7 @@ private enum class MainTab(
     BankReview("编辑题库", Icons.Rounded.Dashboard, showInBottomBar = false),
     BankBatchAnalysis("批量 AI", Icons.Rounded.Dashboard, showInBottomBar = false),
     BankOrganizer("AI 整理", Icons.Rounded.Dashboard, showInBottomBar = false),
+    WeaknessDiagnosis("AI 诊断", Icons.Rounded.Insights, showInBottomBar = false),
     WrongBook("错题本", Icons.Rounded.School, showInBottomBar = false),
     Favorites("收藏夹", Icons.Rounded.School, showInBottomBar = false),
     Records("记录", Icons.Rounded.Dashboard, showInBottomBar = false),
@@ -150,6 +152,7 @@ private fun MainTab.fallbackBackTarget(): MainTab? = when (this) {
     MainTab.BankReview -> MainTab.BankDetail
     MainTab.BankBatchAnalysis,
     MainTab.BankOrganizer -> MainTab.BankDetail
+    MainTab.WeaknessDiagnosis -> MainTab.Insights
     MainTab.RecordDetail -> MainTab.Records
     MainTab.PracticeQuickEdit -> MainTab.Practice
     MainTab.CloudBackup -> MainTab.DataManagement
@@ -396,7 +399,13 @@ fun ShirohaAppShell() {
                         MainTab.Insights -> com.yiqiu.shirohaquiz.ui.screens.InsightsScreen(
                             analysisPool, { navigateRoot(MainTab.Practice) },
                             { navigateTo(MainTab.WrongBookPreference) },
-                            { navigateTo(MainTab.Exam) }
+                            { navigateTo(MainTab.Exam) },
+                            onOpenWeaknessDiagnosis = { navigateTo(MainTab.WeaknessDiagnosis) }
+                        )
+                        MainTab.WeaknessDiagnosis -> WeaknessDiagnosisScreen(
+                            onBack = { navigateBack() },
+                            onGoPractice = { navigateRoot(MainTab.Practice) },
+                            onOpenAiSettings = { navigateTo(MainTab.AiSettings) }
                         )
                         MainTab.Home -> HomeScreen(
                             onGoImport = { navigateRoot(MainTab.Import) },
@@ -495,7 +504,8 @@ fun ShirohaAppShell() {
                         )
                         MainTab.WrongBook -> WrongBookScreen(
                             onBack = { navigateBack() },
-                            onGoPractice = { navigateRoot(MainTab.Practice) }
+                            onGoPractice = { navigateRoot(MainTab.Practice) },
+                            onOpenWeaknessDiagnosis = { navigateTo(MainTab.WeaknessDiagnosis) }
                         )
                         MainTab.Favorites -> FavoriteScreen(
                             onBack = { navigateBack() },

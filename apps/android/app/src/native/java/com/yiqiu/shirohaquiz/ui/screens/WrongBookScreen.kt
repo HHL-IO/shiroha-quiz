@@ -103,7 +103,8 @@ private const val WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX = "bank:"
 @Composable
 fun WrongBookScreen(
     onBack: () -> Unit,
-    onGoPractice: () -> Unit
+    onGoPractice: () -> Unit,
+    onOpenWeaknessDiagnosis: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val banks = QuizRepository.banks.toList()
@@ -445,7 +446,14 @@ fun WrongBookScreen(
                 SelectionField("章节范围", title, detail = "${wrongBook.size} 题") { showChapterPicker = true }
             }
 
-            StudyChoice(notesOnly, { notesOnly = !notesOnly }) { Text("仅看有笔记") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                StudyChoice(notesOnly, { notesOnly = !notesOnly }) { Text("仅看有笔记") }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onOpenWeaknessDiagnosis) { Text("AI 薄弱点分析") }
+            }
             if (bankWrongBook.isEmpty()) {
                 Spacer(Modifier.height(14.dp))
                 NoticeCard("当前范围暂无错题。可以切换到其他题库或全部题库。")

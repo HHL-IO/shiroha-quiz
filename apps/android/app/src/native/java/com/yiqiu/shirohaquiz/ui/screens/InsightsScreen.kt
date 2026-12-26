@@ -29,7 +29,8 @@ private val PracticeQuestionSource.identity get() = bankId to question.id
 @Composable
 internal fun InsightsScreen(
     initial: List<PracticeQuestionSource>?, practice: () -> Unit,
-    settings: () -> Unit, exam: () -> Unit
+    settings: () -> Unit, exam: () -> Unit,
+    onOpenWeaknessDiagnosis: () -> Unit = {}
 ) {
     var range by rememberSaveable(initial) { mutableStateOf(1) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -93,6 +94,7 @@ internal fun InsightsScreen(
                 val ready = Quiz.practiceQuestions.isEmpty()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("今日待办", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                    TextButton(onClick = onOpenWeaknessDiagnosis) { Text("AI 诊断") }
                     if (Quiz.wrongBookSmartReviewEnabled) {
                         TextButton(enabled = ready && due.isNotEmpty(), onClick = {
                             if (Quiz.startWrongBookPractice(due, true, "今日复习", randomize = Quiz.wrongBookShuffleEnabled)) practice()
