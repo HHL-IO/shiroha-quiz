@@ -4,6 +4,7 @@ import android.content.Context
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -32,6 +33,11 @@ class PracticeActionsTest {
         QuizRepository.wrongBook.clear()
         QuizRepository.favoriteQuestions.clear()
         QuizRepository.selectBanks(listOf("b1"))
+    }
+
+    @After
+    fun tearDown() {
+        QuizRepository.resetForTesting()
     }
 
     @Test
