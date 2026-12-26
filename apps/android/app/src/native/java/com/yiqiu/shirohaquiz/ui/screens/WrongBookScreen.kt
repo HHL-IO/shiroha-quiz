@@ -789,18 +789,6 @@ fun WrongBookScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
-                ActionPillButton(
-                    icon = Icons.Rounded.AutoAwesome,
-                    text = "AI 选题（结合诊断报告 · 临时题序）",
-                    primary = false,
-                    enabled = reviewCandidates.isNotEmpty(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp),
-                    fillWidthContent = true,
-                    onClick = { showAiPicker = true }
-                )
-                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -829,14 +817,15 @@ fun WrongBookScreen(
                         }
                     )
                     ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.Undo,
-                        text = "返回",
+                        icon = Icons.Rounded.AutoAwesome,
+                        text = "AI 选题",
                         primary = false,
+                        enabled = reviewCandidates.isNotEmpty(),
                         modifier = Modifier
                             .weight(1f)
                             .height(50.dp),
                         fillWidthContent = true,
-                        onClick = onBack
+                        onClick = { showAiPicker = true }
                     )
                 }
 
