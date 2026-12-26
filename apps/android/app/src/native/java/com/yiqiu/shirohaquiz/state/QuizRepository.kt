@@ -218,6 +218,7 @@ object QuizRepository {
     private const val KEY_EXAM_OPTION_SHUFFLE_ENABLED = "exam_option_shuffle_enabled"
     private const val KEY_MASTERY_THRESHOLD = "wrong_mastery_threshold"
     private const val KEY_WRONG_BOOK_SMART_REVIEW_ENABLED = "wrong_book_smart_review_enabled"
+    private const val KEY_WRONG_BOOK_SHUFFLE_ENABLED = "wrong_book_shuffle_enabled"
     private const val KEY_WRONG_BOOK_SCOPE_MODE = "wrong_book_scope_mode"
     private const val KEY_WRONG_BOOK_ADVANCED_REVIEW_SETTINGS_ENABLED = "wrong_book_advanced_review_settings_enabled"
     private const val KEY_REMEMBER_WRONG_BOOK_STATE = "remember_wrong_book_state"
@@ -340,6 +341,8 @@ object QuizRepository {
     }
 
     var wrongBookSmartReviewEnabled by mutableStateOf(false)
+        private set
+    var wrongBookShuffleEnabled by mutableStateOf(false)
         private set
     var wrongBookScopeMode by mutableStateOf(WRONG_BOOK_SCOPE_ALL_BANKS)
         private set
@@ -625,6 +628,7 @@ object QuizRepository {
         examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
         masteryThreshold = prefs.getInt(KEY_MASTERY_THRESHOLD, 2).takeIf { it in 1..8 } ?: 2
         wrongBookSmartReviewEnabled = prefs.getBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, false)
+        wrongBookShuffleEnabled = prefs.getBoolean(KEY_WRONG_BOOK_SHUFFLE_ENABLED, false)
         wrongBookScopeMode = normalizeWrongBookScopeMode(
             prefs.getString(KEY_WRONG_BOOK_SCOPE_MODE, WRONG_BOOK_SCOPE_ALL_BANKS) ?: WRONG_BOOK_SCOPE_ALL_BANKS
         )
@@ -1719,7 +1723,8 @@ object QuizRepository {
     fun startWrongBookPractice(
         entries: List<WrongQuestionEntry> = reviewDueWrongEntries(),
         includeMastered: Boolean = false,
-        sourceLabel: String = "错题本"
+        sourceLabel: String = "错题本",
+        randomize: Boolean = false
     ): Boolean {
         val selectedEntries = entries
             .filter { includeMastered || it.status != WrongStatus.MASTERED.label }
@@ -1740,7 +1745,7 @@ object QuizRepository {
             allowedTypes = QuestionType.values().toSet(),
             sourceItems = sourceItems,
             sourceLabel = sourceLabel,
-            randomize = false
+            randomize = randomize
         )
     }
 
@@ -1750,7 +1755,8 @@ object QuizRepository {
         return startWrongBookPractice(
             entries = entries,
             includeMastered = true,
-            sourceLabel = "今日复习"
+            sourceLabel = "今日复习",
+            randomize = wrongBookShuffleEnabled
         )
     }
 
@@ -2468,6 +2474,12 @@ object QuizRepository {
     fun setWrongBookSmartReviewEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
         wrongBookSmartReviewEnabled = enabled
+        persist()
+    }
+
+    fun setWrongBookShuffleEnabled(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        wrongBookShuffleEnabled = enabled
         persist()
     }
 
@@ -6029,9 +6041,10 @@ object QuizRepository {
         else -> "NOT_MASTERED"
     }
 
-    private fun normalizeRememberedWrongBookSort(value: String?): String = when (value) {
+    internal fun normalizeRememberedWrongBookSort(value: String?): String = when (value) {
         "WRONG_COUNT" -> "WRONG_COUNT"
         "MASTERY" -> "MASTERY"
+        "RANDOM" -> "RANDOM"
         else -> "RECENT_WRONG"
     }
 
@@ -6307,6 +6320,7 @@ object QuizRepository {
             .putBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, examOptionShuffleEnabled)
             .putInt(KEY_MASTERY_THRESHOLD, masteryThreshold)
             .putBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, wrongBookSmartReviewEnabled)
+            .putBoolean(KEY_WRONG_BOOK_SHUFFLE_ENABLED, wrongBookShuffleEnabled)
             .putString(KEY_WRONG_BOOK_SCOPE_MODE, wrongBookScopeMode)
             .putBoolean(KEY_WRONG_BOOK_ADVANCED_REVIEW_SETTINGS_ENABLED, wrongBookAdvancedReviewSettingsEnabled)
             .putBoolean(KEY_REMEMBER_WRONG_BOOK_STATE, rememberWrongBookStateEnabled)

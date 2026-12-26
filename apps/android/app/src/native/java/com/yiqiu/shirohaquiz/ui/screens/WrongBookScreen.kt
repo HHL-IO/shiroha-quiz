@@ -85,7 +85,8 @@ private enum class WrongBookFilter(val label: String) {
 private enum class WrongBookSort(val label: String) {
     RECENT_WRONG("最近错"),
     WRONG_COUNT("错误次数"),
-    MASTERY("掌握程度")
+    MASTERY("掌握程度"),
+    RANDOM("随机乱序")
 }
 
 private enum class WrongBookReviewCountMode(val label: String) {
@@ -158,6 +159,7 @@ fun WrongBookScreen(
     var customReviewCountText by remember(customReviewCount) { mutableStateOf(customReviewCount.toString()) }
     var showCustomReviewCountDialog by remember { mutableStateOf(false) }
     var showClearWrongBookConfirm by remember { mutableStateOf(false) }
+    var shuffleSeed by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
 
     val rememberCurrentWrongBookState = {
         QuizRepository.rememberWrongBookState(
@@ -207,10 +209,10 @@ fun WrongBookScreen(
     val availableTypes = remember(masteryFilteredEntries) {
         QuestionType.entries.filter { type -> masteryFilteredEntries.any { it.question.type == type } }
     }
-    val filteredEntries = remember(masteryFilteredEntries, selectedTypes, sort, advancedReviewSettingsEnabled) {
+    val filteredEntries = remember(masteryFilteredEntries, selectedTypes, sort, advancedReviewSettingsEnabled, shuffleSeed) {
         masteryFilteredEntries
             .filter { entry -> !advancedReviewSettingsEnabled || entry.question.type in selectedTypes }
-            .sortBy(sort)
+            .sortBy(sort, shuffleSeed)
     }
     val reviewCandidates = filteredEntries.filter {
         it.status != WrongStatus.MASTERED.label && !QuizRepository.isQuestionSlashed(it.bankId, it.question)
@@ -463,7 +465,8 @@ fun WrongBookScreen(
                                 QuizRepository.startWrongBookPractice(
                                     entries = smartReviewEntries,
                                     includeMastered = true,
-                                    sourceLabel = "今日复习"
+                                    sourceLabel = "今日复习",
+                                    randomize = sort == WrongBookSort.RANDOM || QuizRepository.wrongBookShuffleEnabled
                                 )
                             ) {
                                 onGoPractice()
@@ -597,31 +600,50 @@ fun WrongBookScreen(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "排序",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "排序",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (sort == WrongBookSort.RANDOM) {
+                        TextButton(onClick = { shuffleSeed = System.nanoTime() }) {
+                            Text("重新洗牌")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     WrongBookSort.entries.forEach { item ->
                         ActionPillButton(
                             icon = Icons.Rounded.PlayArrow,
                             text = item.label,
                             primary = sort == item,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 44.dp),
-                            fillWidthContent = true,
-                            textMaxLines = 2,
+                            modifier = Modifier.heightIn(min = 42.dp),
                             onClick = {
+                                if (item == WrongBookSort.RANDOM && sort != WrongBookSort.RANDOM) {
+                                    shuffleSeed = System.nanoTime()
+                                }
                                 sort = item
                                 rememberCurrentWrongBookState()
                             }
                         )
+                    }
+                    StudyChoice(
+                        selected = QuizRepository.wrongBookShuffleEnabled,
+                        onClick = {
+                            QuizRepository.setWrongBookShuffleEnabled(context, !QuizRepository.wrongBookShuffleEnabled)
+                        }
+                    ) {
+                        Text("乱序刷题")
                     }
                 }
 
@@ -644,7 +666,11 @@ fun WrongBookScreen(
                             .height(50.dp),
                         fillWidthContent = true,
                         onClick = {
-                            if (reviewEntries.isNotEmpty() && QuizRepository.startWrongBookPractice(reviewEntries)) {
+                            if (reviewEntries.isNotEmpty() && QuizRepository.startWrongBookPractice(
+                                    entries = reviewEntries,
+                                    randomize = sort == WrongBookSort.RANDOM || QuizRepository.wrongBookShuffleEnabled
+                                )
+                            ) {
                                 onGoPractice()
                             }
                         }
@@ -1015,11 +1041,12 @@ private fun List<WrongQuestionEntry>.filterBy(filter: WrongBookFilter): List<Wro
     }
 }
 
-private fun List<WrongQuestionEntry>.sortBy(sort: WrongBookSort): List<WrongQuestionEntry> {
+private fun List<WrongQuestionEntry>.sortBy(sort: WrongBookSort, shuffleSeed: Long): List<WrongQuestionEntry> {
     return when (sort) {
         WrongBookSort.RECENT_WRONG -> sortedByDescending { it.lastWrongAt }
         WrongBookSort.WRONG_COUNT -> sortedWith(compareByDescending<WrongQuestionEntry> { it.wrongCount }.thenByDescending { it.lastWrongAt })
         WrongBookSort.MASTERY -> sortedWith(compareBy<WrongQuestionEntry> { statusRank(it.status) }.thenByDescending { it.wrongCount })
+        WrongBookSort.RANDOM -> shuffled(java.util.Random(shuffleSeed))
     }
 }
 

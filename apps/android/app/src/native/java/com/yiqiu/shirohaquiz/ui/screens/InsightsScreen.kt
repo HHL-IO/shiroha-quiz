@@ -95,7 +95,7 @@ internal fun InsightsScreen(
                     Text("今日待办", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     if (Quiz.wrongBookSmartReviewEnabled) {
                         TextButton(enabled = ready && due.isNotEmpty(), onClick = {
-                            if (Quiz.startWrongBookPractice(due, true, "今日复习")) practice()
+                            if (Quiz.startWrongBookPractice(due, true, "今日复习", randomize = Quiz.wrongBookShuffleEnabled)) practice()
                         }) { Text("到期错题  ${due.size}  ›") }
                     } else TextButton(onClick = settings) { Text("开启智能复习 ›") }
                 }
@@ -116,12 +116,12 @@ internal fun InsightsScreen(
                 TaskPair(
                     first = {
                         TaskRow(Icons.Rounded.School, "错后未复习", firstReview.size, ready) {
-                            if (Quiz.startWrongBookPractice(firstReview, true)) practice()
+                            if (Quiz.startWrongBookPractice(firstReview, true, randomize = Quiz.wrongBookShuffleEnabled)) practice()
                         }
                     },
                     second = {
                         TaskRow(Icons.Rounded.Star, "重点错题", priority.size, ready) {
-                            if (Quiz.startWrongBookPractice(priority, true)) practice()
+                            if (Quiz.startWrongBookPractice(priority, true, randomize = Quiz.wrongBookShuffleEnabled)) practice()
                         }
                     }
                 )
