@@ -8,7 +8,8 @@ internal enum class PromptTask(val group: String, val title: String, val templat
     REVIEW("题库导入", "AI 核对", "检查题型、选项、答案与解析是否错配，标出问题所在。"),
     BATCH("题库管理", "批量补解析", "围绕已有答案简明解释，统一术语，分点说明关键依据。"),
     ORGANIZE("题库管理", "AI 整理与排序", "根据题干语义归纳章节、补充知识点与难度标签，按由浅入深逻辑重排题序，并标出疑似重复题。不修改原题干、选项与答案。"),
-    DIAGNOSE("学习分析", "AI 薄弱点诊断", "结合错题频率、连对进度、单题耗时与个人错因笔记，精准定位薄弱知识点和典型失分模式，给出可执行的复习计划。");
+    DIAGNOSE("学习分析", "AI 薄弱点诊断", "结合错题频率、连对进度、单题耗时与个人错因笔记，精准定位薄弱知识点和典型失分模式，给出可执行的复习计划。"),
+    VARIANT("学习辅助", "AI 举一反三", "基于原题核心考点与易错点，生成 3 道换角度或换场景的同类变式题，附带准确答案与简明解析，检验是否真正掌握。");
 
     fun compose(rules: String, snapshot: Map<PromptTask, String>) =
         compose(rules, snapshot[this] ?: template)

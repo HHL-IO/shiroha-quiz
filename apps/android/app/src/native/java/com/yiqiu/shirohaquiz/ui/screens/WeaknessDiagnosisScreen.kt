@@ -78,6 +78,7 @@ internal fun WeaknessDiagnosisScreen(
     var isError by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(WeaknessReportStore.loadAll(context)) }
     var activeReport by remember { mutableStateOf(history.firstOrNull()) }
+    var variantTarget by remember { mutableStateOf<Triple<String, String?, List<com.yiqiu.shirohaquiz.importer.model.Question>>?>(null) }
 
     val banks = when (rangeMode) {
         0 -> QuizRepository.banks.filter { it.id == selectedBankId }
@@ -290,13 +291,40 @@ internal fun WeaknessDiagnosisScreen(
                     }
                     if (area.questionKeys.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
-                        ActionPillButton(
-                            icon = Icons.Rounded.PlayArrow,
-                            text = "靶向乱序刷题 (${area.questionKeys.size}题)",
-                            primary = true,
-                            modifier = Modifier.height(42.dp),
-                            onClick = { startTargetedPractice(area.topic, area.questionKeys) }
-                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ActionPillButton(
+                                icon = Icons.Rounded.PlayArrow,
+                                text = "靶向乱序刷题 (${area.questionKeys.size}题)",
+                                primary = true,
+                                modifier = Modifier.height(42.dp),
+                                onClick = { startTargetedPractice(area.topic, area.questionKeys) }
+                            )
+                            ActionPillButton(
+                                icon = Icons.Rounded.AutoAwesome,
+                                text = "AI 变式题",
+                                primary = false,
+                                modifier = Modifier.height(42.dp),
+                                onClick = {
+                                    val keySet = area.questionKeys.toSet()
+                                    val qs = mutableListOf<com.yiqiu.shirohaquiz.importer.model.Question>()
+                                    var targetBankId: String? = null
+                                    QuizRepository.banks.forEach { bank ->
+                                        bank.questions.forEach { q ->
+                                            if (WeaknessAggregator.keyOf(bank.id, q.id) in keySet) {
+                                                if (targetBankId == null) targetBankId = bank.id
+                                                qs += q
+                                            }
+                                        }
+                                    }
+                                    if (qs.isNotEmpty()) {
+                                        variantTarget = Triple(area.topic, targetBankId, qs)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -330,6 +358,19 @@ internal fun WeaknessDiagnosisScreen(
         item {
             Spacer(Modifier.height(ShirohaDimens.PageBottomPadding))
         }
+    }
+
+    variantTarget?.let { (topic, targetBankId, qs) ->
+        com.yiqiu.shirohaquiz.ui.components.VariantQuestionsSheet(
+            sourceQuestions = qs,
+            targetBankId = targetBankId,
+            topicLabel = topic,
+            onStartPractice = {
+                variantTarget = null
+                onGoPractice()
+            },
+            onDismiss = { variantTarget = null }
+        )
     }
 }
 

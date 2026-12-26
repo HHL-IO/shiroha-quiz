@@ -1315,6 +1315,23 @@ object QuizRepository {
         return true
     }
 
+    fun appendQuestionsToBank(context: Context, bankId: String, newQuestions: List<Question>): Int {
+        if (newQuestions.isEmpty()) return 0
+        appContext = context.applicationContext
+        val idx = banks.indexOfFirst { it.id == bankId }
+        if (idx < 0) return 0
+        val bank = banks[idx]
+        val existingIds = bank.questions.map { it.id }.toSet()
+        val startNum = bank.questions.size
+        val toAdd = newQuestions
+            .filterNot { it.id in existingIds }
+            .mapIndexed { offset, q -> q.copy(number = (startNum + offset + 1).toString()) }
+        if (toAdd.isEmpty()) return 0
+        banks[idx] = bank.copy(questions = bank.questions + toAdd)
+        persist()
+        return toAdd.size
+    }
+
     fun applyOrganizedBank(context: Context, updatedBank: QuizBank): Boolean {
         appContext = context.applicationContext
         val bankIndex = banks.indexOfFirst { it.id == updatedBank.id }

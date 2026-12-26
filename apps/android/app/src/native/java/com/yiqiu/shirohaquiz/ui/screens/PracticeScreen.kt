@@ -166,6 +166,7 @@ fun PracticeScreen(
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var showVariantSheet by remember { mutableStateOf(false) }
     var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     val temporaryBank = QuizRepository.banks.firstOrNull { it.id == temporaryBankId }
     val scopedBank = temporaryBank ?: QuizRepository.currentPracticeScopeBanks().singleOrNull()
@@ -1794,7 +1795,9 @@ fun PracticeScreen(
                                 if (QuizRepository.removeCurrentPracticeQuestionFromWrongBook(context)) {
                                     postSubmitNotice = "已移出错题本并标记为正确"
                                 }
-                            }
+                            },
+                            canGenerateVariants = !isBatchPractice && !isReciteMode,
+                            onGenerateVariants = { showVariantSheet = true }
                         )
                         postSubmitNotice?.let { notice ->
                             Spacer(Modifier.height(6.dp))
@@ -2053,6 +2056,8 @@ fun PracticeScreen(
                                 postSubmitNotice = "已移出错题本并标记为正确"
                             }
                         },
+                        canGenerateVariants = !isBatchPractice && !isReciteMode && isSubmitted,
+                        onGenerateVariants = { showVariantSheet = true },
                         postSubmitNotice = postSubmitNotice,
                         aiSession = singleQuestionAiSession,
                         currentBankAnalysis = practiceAnalysisForDisplay(question.analysis, displayOptions),
@@ -2085,6 +2090,15 @@ fun PracticeScreen(
                 externalTurns = QuizRepository.practiceAskChatTurns,
                 onExternalTurnsChange = { QuizRepository.updatePracticeAskChatTurns(currentSessionKey, it) }
             ) { asking = false }
+        }
+        if (showVariantSheet) {
+            com.yiqiu.shirohaquiz.ui.components.VariantQuestionsSheet(
+                sourceQuestions = listOf(question),
+                targetBankId = noteBank?.id,
+                topicLabel = question.knowledgePoints.firstOrNull() ?: question.category.ifBlank { "本题考点" },
+                onStartPractice = { showVariantSheet = false },
+                onDismiss = { showVariantSheet = false }
+            )
         }
     }
     }
@@ -2133,6 +2147,8 @@ private data class LandscapePracticePanelData(
     val onUndo: () -> Unit,
     val canRemoveFromWrongBook: Boolean,
     val onRemoveFromWrongBook: () -> Unit,
+    val canGenerateVariants: Boolean = false,
+    val onGenerateVariants: () -> Unit = {},
     val postSubmitNotice: String?,
     val aiSession: SingleQuestionAiSessionState,
     val currentBankAnalysis: String,
@@ -2236,12 +2252,14 @@ private fun PracticeLandscapeRightPane(
                     FlashcardRatingRow(onRate = panel.onRateFlashcard)
                     Spacer(Modifier.height(10.dp))
                 }
-                if (panel.canUndo || panel.canRemoveFromWrongBook) {
+                if (panel.canUndo || panel.canRemoveFromWrongBook || panel.canGenerateVariants) {
                     PracticePostSubmitActionRow(
                         canUndo = panel.canUndo,
                         onUndo = panel.onUndo,
                         canRemoveFromWrongBook = panel.canRemoveFromWrongBook,
-                        onRemoveFromWrongBook = panel.onRemoveFromWrongBook
+                        onRemoveFromWrongBook = panel.onRemoveFromWrongBook,
+                        canGenerateVariants = panel.canGenerateVariants,
+                        onGenerateVariants = panel.onGenerateVariants
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -2676,6 +2694,7 @@ private fun PracticeSetupPanel(
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var showVariantSheet by remember { mutableStateOf(false) }
     var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     var setupDialog by remember { mutableStateOf<PracticeSetupSetting?>(null) }
     var showProgress by remember { mutableStateOf(false) }
@@ -3131,6 +3150,7 @@ private fun InstantPracticeSwitches() {
     val context = LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
+    var showVariantSheet by remember { mutableStateOf(false) }
     var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     Column {
         PracticeSetupSwitch("选后立即判题", QuizRepository.practiceAutoSubmitEnabled, "仅单选和判断") {
@@ -4551,9 +4571,11 @@ private fun PracticePostSubmitActionRow(
     canUndo: Boolean,
     onUndo: () -> Unit,
     canRemoveFromWrongBook: Boolean,
-    onRemoveFromWrongBook: () -> Unit
+    onRemoveFromWrongBook: () -> Unit,
+    canGenerateVariants: Boolean = false,
+    onGenerateVariants: () -> Unit = {}
 ) {
-    if (!canUndo && !canRemoveFromWrongBook) return
+    if (!canUndo && !canRemoveFromWrongBook && !canGenerateVariants) return
     FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -4575,6 +4597,15 @@ private fun PracticePostSubmitActionRow(
                 primary = false,
                 modifier = Modifier.height(40.dp),
                 onClick = onRemoveFromWrongBook
+            )
+        }
+        if (canGenerateVariants) {
+            ActionPillButton(
+                icon = Icons.Rounded.AutoAwesome,
+                text = "举一反三",
+                primary = false,
+                modifier = Modifier.height(40.dp),
+                onClick = onGenerateVariants
             )
         }
     }
