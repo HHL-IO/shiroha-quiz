@@ -1022,6 +1022,8 @@ fun PracticeScreen(
         val canShowSingleQuestionAiAnalysis = question.type != QuestionType.CLOZE && QuizRepository.aiSingleQuestionAnalysisEnabled && (isReciteMode || effectiveResult != null)
         val singleQuestionAiSession = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
             ?: SingleQuestionAiSessionState()
+        var flashcardRevealed by remember(currentSessionKey) { mutableStateOf(false) }
+        val shouldRevealRecite = !isReciteMode || !QuizRepository.reciteFlashcardMaskEnabled || flashcardRevealed
         LaunchedEffect(currentSessionKey) {
             QuizRepository.ensurePracticeAskChatFor(currentSessionKey)
         }
@@ -1286,7 +1288,18 @@ fun PracticeScreen(
                             contentDesc = "打开答题卡"
                         )
                         CompactPracticeChip((if (question.isMatching) "B 型题" else typeLabel(question.type)))
-                        if (isReciteMode) CompactPracticeChip("背题模式", selected = true)
+                        if (isReciteMode) {
+                            CompactPracticeChip(
+                                text = if (QuizRepository.reciteFlashcardMaskEnabled) "闪卡遮罩" else "直接背题",
+                                selected = true,
+                                onClick = {
+                                    QuizRepository.setReciteFlashcardMaskEnabled(
+                                        context,
+                                        !QuizRepository.reciteFlashcardMaskEnabled
+                                    )
+                                }
+                            )
+                        }
                         if (isBatchSubmitted && batchReviewWrongOnly) CompactPracticeChip("只看错题", selected = true)
                     }
                 }
@@ -1346,7 +1359,7 @@ fun PracticeScreen(
             }
             if (question.isMatching) {
                 MatchingPanel(question, displayOptions.map { MatchingChoice(it.originalKey, it.displayKey, it.text) },
-                    false, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem"), isReciteMode) { key ->
+                    false, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem"), isReciteMode && shouldRevealRecite) { key ->
                     com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
                     QuizRepository.toggleAnswer(key, false)
                     if (!isBatchPractice && QuizRepository.practiceAutoSubmitEnabled) submitCurrentPracticeQuestion()
@@ -1402,7 +1415,7 @@ fun PracticeScreen(
                                 optionKey = option.originalKey,
                                 correctAnswers = effectiveCorrectAnswersForDisplay,
                                 result = effectiveResult,
-                                revealAnswer = isReciteMode
+                                revealAnswer = isReciteMode && shouldRevealRecite
                             ),
                             onClick = {
                                 if (!isSubmitted && !isReciteMode) {
@@ -1707,7 +1720,41 @@ fun PracticeScreen(
                 )
             }
 
-            if (isReciteMode || effectiveResult != null) {
+            if (isReciteMode && !shouldRevealRecite) {
+                Spacer(Modifier.height(14.dp))
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(ShirohaRadius.Lg))
+                        .clickable {
+                            com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
+                            flashcardRevealed = true
+                        },
+                    shape = RoundedCornerShape(ShirohaRadius.Lg),
+                    color = ShirohaColors.BrandPrimarySoft,
+                    border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSelected)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "点击翻面 · 查看答案与解析",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "先在心中回忆答案，再点击核对",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if ((isReciteMode && shouldRevealRecite) || effectiveResult != null) {
                 val temporaryAiAnswerText = currentTemporaryAiDisplayAnswer.takeIf { it.isNotBlank() }
                 val answerText = temporaryAiAnswerText ?: when (question.type) {
                     QuestionType.SINGLE,
@@ -1755,6 +1802,16 @@ fun PracticeScreen(
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                }
+                if (isReciteMode && QuizRepository.reciteFlashcardMaskEnabled && flashcardRevealed && !isLandscapeTwoPane) {
+                    FlashcardRatingRow(
+                        onRate = { rating ->
+                            com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
+                            QuizRepository.recordReciteFlashcardReview(context, rating)
+                            if (canGoNextPractice) goNextPractice()
+                        }
+                    )
+                    Spacer(Modifier.height(10.dp))
                 }
                 val answerLabel = when {
                     temporaryAiAnswerText != null -> "AI 临时参考答案"
@@ -1966,8 +2023,14 @@ fun PracticeScreen(
                         showAskAi = !isReciteMode,
                         onAskAi = { asking = true },
                         onExit = { showExitPracticeConfirm = true },
-                        showResult = isReciteMode || effectiveResult != null,
+                        showResult = (isReciteMode && shouldRevealRecite) || effectiveResult != null,
                         isReciteMode = isReciteMode,
+                        showFlashcardRating = isReciteMode && QuizRepository.reciteFlashcardMaskEnabled && flashcardRevealed,
+                        onRateFlashcard = { rating ->
+                            com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
+                            QuizRepository.recordReciteFlashcardReview(context, rating)
+                            if (canGoNextPractice) goNextPractice()
+                        },
                         resultCorrect = effectiveResult?.takeIf { it.autoScored }?.correct,
                         subjectiveLabel = if (effectiveResult != null && !effectiveResult.autoScored) {
                             if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else "已提交作答"
@@ -2057,6 +2120,8 @@ private data class LandscapePracticePanelData(
     val onExit: () -> Unit,
     val showResult: Boolean,
     val isReciteMode: Boolean,
+    val showFlashcardRating: Boolean = false,
+    val onRateFlashcard: (String) -> Unit = {},
     val resultCorrect: Boolean?,
     val subjectiveLabel: String?,
     val showAnswerNoticeCard: Boolean,
@@ -2166,6 +2231,10 @@ private fun PracticeLandscapeRightPane(
                         SubjectiveSubmittedCapsule(label = label)
                         Spacer(Modifier.height(8.dp))
                     }
+                }
+                if (panel.showFlashcardRating) {
+                    FlashcardRatingRow(onRate = panel.onRateFlashcard)
+                    Spacer(Modifier.height(10.dp))
                 }
                 if (panel.canUndo || panel.canRemoveFromWrongBook) {
                     PracticePostSubmitActionRow(
@@ -4442,6 +4511,39 @@ private data class SingleQuestionAiSessionState(
     val error: String? = null,
     val saveNotice: String? = null
 )
+
+@Composable
+private fun FlashcardRatingRow(onRate: (String) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ActionPillButton(
+            icon = Icons.Rounded.DeleteOutline,
+            text = "未记住",
+            primary = false,
+            modifier = Modifier.weight(1f).height(42.dp),
+            fillWidthContent = true,
+            onClick = { onRate("FORGOT") }
+        )
+        ActionPillButton(
+            icon = Icons.Rounded.EditNote,
+            text = "模糊",
+            primary = false,
+            modifier = Modifier.weight(1f).height(42.dp),
+            fillWidthContent = true,
+            onClick = { onRate("HARD") }
+        )
+        ActionPillButton(
+            icon = Icons.Rounded.CheckCircle,
+            text = "已记住",
+            primary = true,
+            modifier = Modifier.weight(1f).height(42.dp),
+            fillWidthContent = true,
+            onClick = { onRate("EASY") }
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

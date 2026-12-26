@@ -214,6 +214,7 @@ object QuizRepository {
     private const val KEY_PRACTICE_OPTION_SHUFFLE_ENABLED = "practice_option_shuffle_enabled"
     private const val KEY_PRACTICE_PREFER_UNSEEN_ENABLED = "practice_prefer_unseen_enabled"
     private const val KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED = "practice_haptic_feedback_enabled"
+    private const val KEY_RECITE_FLASHCARD_MASK_ENABLED = "recite_flashcard_mask_enabled"
     private const val KEY_SYNC_TOMBSTONES = "sync_tombstones_json"
     private const val KEY_SCREEN_READER_ASSIST_ENABLED = "screen_reader_assist_enabled"
     private const val KEY_EXAM_AUTO_NEXT_ENABLED = "exam_auto_next_enabled"
@@ -328,6 +329,8 @@ object QuizRepository {
     var practicePreferUnseenEnabled by mutableStateOf(false)
         private set
     var practiceHapticFeedbackEnabled by mutableStateOf(true)
+        private set
+    var reciteFlashcardMaskEnabled by mutableStateOf(true)
         private set
     internal var syncTombstones by mutableStateOf(com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY)
         private set
@@ -659,6 +662,7 @@ object QuizRepository {
         practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
         practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
         practiceHapticFeedbackEnabled = prefs.getBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, true)
+        reciteFlashcardMaskEnabled = prefs.getBoolean(KEY_RECITE_FLASHCARD_MASK_ENABLED, true)
         syncTombstones = runCatching {
             val raw = prefs.getString(KEY_SYNC_TOMBSTONES, null)
             if (raw.isNullOrBlank()) com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY
@@ -2441,6 +2445,92 @@ object QuizRepository {
         appContext = context.applicationContext
         practiceHapticFeedbackEnabled = enabled
         persist()
+    }
+
+    fun setReciteFlashcardMaskEnabled(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        reciteFlashcardMaskEnabled = enabled
+        persist()
+    }
+
+    /** Anki-style self-rating during recite flashcard mask review: FORGOT / HARD / EASY. */
+    fun recordReciteFlashcardReview(context: Context, rating: String): Boolean {
+        appContext = context.applicationContext
+        val question = currentPracticeQuestion() ?: return false
+        val bank = currentPracticeSourceBank() ?: return false
+        val now = System.currentTimeMillis()
+        when (rating.uppercase(Locale.ROOT)) {
+            "FORGOT" -> {
+                val idx = wrongBook.indexOfFirst { it.bankId == bank.id && it.question.id == question.id }
+                if (idx >= 0) {
+                    val cur = wrongBook[idx]
+                    wrongBook[idx] = cur.copy(
+                        wrongCount = cur.wrongCount + 1,
+                        streakCorrectCount = 0,
+                        status = WrongStatus.NOT_MASTERED.label,
+                        lastWrongAt = now,
+                        lastReviewedAt = now,
+                        nextReviewAt = now,
+                        reviewed = true
+                    )
+                } else {
+                    wrongBook.add(
+                        0,
+                        WrongQuestionEntry(
+                            bankId = bank.id,
+                            bankName = bank.name,
+                            question = question,
+                            lastAnswer = emptyList(),
+                            source = "闪卡背题",
+                            timestamp = now,
+                            wrongCount = 1,
+                            status = WrongStatus.NOT_MASTERED.label,
+                            lastWrongAt = now,
+                            lastReviewedAt = now,
+                            nextReviewAt = now,
+                            reviewed = true
+                        )
+                    )
+                }
+            }
+            "HARD" -> {
+                val idx = wrongBook.indexOfFirst { it.bankId == bank.id && it.question.id == question.id }
+                val nextAt = now + 12L * 3_600_000L
+                if (idx >= 0) {
+                    val cur = wrongBook[idx]
+                    wrongBook[idx] = cur.copy(
+                        status = WrongStatus.REVIEWING.label,
+                        lastReviewedAt = now,
+                        nextReviewAt = nextAt,
+                        reviewed = true
+                    )
+                } else {
+                    wrongBook.add(
+                        0,
+                        WrongQuestionEntry(
+                            bankId = bank.id,
+                            bankName = bank.name,
+                            question = question,
+                            lastAnswer = emptyList(),
+                            source = "闪卡背题",
+                            timestamp = now,
+                            wrongCount = 1,
+                            status = WrongStatus.REVIEWING.label,
+                            lastWrongAt = now,
+                            lastReviewedAt = now,
+                            nextReviewAt = nextAt,
+                            reviewed = true
+                        )
+                    )
+                }
+            }
+            "EASY" -> {
+                markWrongQuestionRight(bank = bank, question = question)
+            }
+            else -> return false
+        }
+        persist()
+        return true
     }
 
     fun restoreSlashedQuestion(context: Context, bankId: String, question: Question): Boolean {
@@ -6602,6 +6692,7 @@ object QuizRepository {
             .putBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, practiceOptionShuffleEnabled)
             .putBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, practicePreferUnseenEnabled)
             .putBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, practiceHapticFeedbackEnabled)
+            .putBoolean(KEY_RECITE_FLASHCARD_MASK_ENABLED, reciteFlashcardMaskEnabled)
             .putString(KEY_SYNC_TOMBSTONES, if (syncTombstones.isEmpty) null else syncTombstones.toJson().toString())
             .putBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, screenReaderAssistEnabled)
             .putBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, examAutoNextEnabled)

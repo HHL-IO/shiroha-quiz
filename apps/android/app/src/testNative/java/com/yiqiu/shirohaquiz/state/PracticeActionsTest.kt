@@ -117,4 +117,21 @@ class PracticeActionsTest {
         QuizRepository.clearPracticeAskChat()
         assertTrue(QuizRepository.practiceAskChatTurns.isEmpty())
     }
+
+    @Test
+    fun reciteFlashcardMask_persistsAndRatesMastery() {
+        assertTrue(QuizRepository.reciteFlashcardMaskEnabled)
+        QuizRepository.setReciteFlashcardMaskEnabled(context, false)
+        assertFalse(QuizRepository.reciteFlashcardMaskEnabled)
+        QuizRepository.init(context)
+        assertFalse(QuizRepository.reciteFlashcardMaskEnabled)
+
+        assertTrue(QuizRepository.startPracticeSession(2, setOf(QuestionType.SINGLE), randomize = false, reciteMode = true))
+        assertTrue(QuizRepository.recordReciteFlashcardReview(context, "FORGOT"))
+        assertEquals(WrongStatus.NOT_MASTERED.label, QuizRepository.wrongBook.single().status)
+        assertTrue(QuizRepository.recordReciteFlashcardReview(context, "HARD"))
+        assertEquals(WrongStatus.REVIEWING.label, QuizRepository.wrongBook.single().status)
+        assertTrue(QuizRepository.recordReciteFlashcardReview(context, "EASY"))
+        assertEquals(1, QuizRepository.wrongBook.single().streakCorrectCount)
+    }
 }
