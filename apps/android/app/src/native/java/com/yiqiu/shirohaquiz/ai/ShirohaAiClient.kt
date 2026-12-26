@@ -76,6 +76,30 @@ data class AiRefactorResult(
 )
 
 object ShirohaAiClient {
+    internal fun requestStructuredJson(
+        apiBaseUrl: String,
+        apiKey: String,
+        modelName: String,
+        systemPrompt: String,
+        userPayload: String,
+        timeoutSeconds: Int,
+        maxTokens: Int? = null,
+        onCall: (okhttp3.Call) -> Unit = {}
+    ): JSONObject {
+        validateConfig(apiBaseUrl, apiKey, modelName)
+        val content = requestChatCompletion(
+            apiBaseUrl = apiBaseUrl,
+            apiKey = apiKey,
+            modelName = modelName,
+            systemPrompt = systemPrompt,
+            userPayload = userPayload,
+            timeoutSeconds = timeoutSeconds,
+            maxTokens = maxTokens,
+            onCall = onCall
+        )
+        return JSONObject(extractJsonObject(content))
+    }
+
     internal fun gradeExam(base: String, key: String, model: String, timeout: Int,
                            result: com.yiqiu.shirohaquiz.state.StudyQuestionResult): ExamSuggestion {
         validateConfig(base, key, model)

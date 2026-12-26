@@ -68,7 +68,8 @@ fun BankDetailScreen(
     onGoExam: () -> Unit,
     onOpenReview: () -> Unit,
     onPracticeChapter: (ChapterPracticeScope) -> Unit,
-    onOpenBatchAnalysis: () -> Unit
+    onOpenBatchAnalysis: () -> Unit,
+    onOpenOrganizer: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val bank = if (bankId == null) {
@@ -235,6 +236,7 @@ fun BankDetailScreen(
             ) {
                 TextButton(onClick = { showChapters = true }) { Text("章节管理") }
                 TextButton(onClick = onOpenBatchAnalysis) { Text("批量 AI") }
+                TextButton(onClick = onOpenOrganizer) { Text("AI 整理") }
             }
             Spacer(Modifier.height(12.dp))
             NoticeCard("这里只显示前 5 题，点击「编辑题库」可查看和修改全部题目。", warning = false)

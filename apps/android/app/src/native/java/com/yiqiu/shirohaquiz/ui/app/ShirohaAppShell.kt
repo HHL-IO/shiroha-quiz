@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.yiqiu.shirohaquiz.state.ChapterPracticeScope
 import com.yiqiu.shirohaquiz.ui.screens.BankBatchAnalysisScreen
+import com.yiqiu.shirohaquiz.ui.screens.BankOrganizerScreen
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +116,7 @@ private enum class MainTab(
     BankDetail("题库详情", Icons.Rounded.Dashboard, showInBottomBar = false),
     BankReview("编辑题库", Icons.Rounded.Dashboard, showInBottomBar = false),
     BankBatchAnalysis("批量 AI", Icons.Rounded.Dashboard, showInBottomBar = false),
+    BankOrganizer("AI 整理", Icons.Rounded.Dashboard, showInBottomBar = false),
     WrongBook("错题本", Icons.Rounded.School, showInBottomBar = false),
     Favorites("收藏夹", Icons.Rounded.School, showInBottomBar = false),
     Records("记录", Icons.Rounded.Dashboard, showInBottomBar = false),
@@ -146,7 +148,8 @@ private fun MainTab.fallbackBackTarget(): MainTab? = when (this) {
     MainTab.QuestionSearch,
     MainTab.BankDetail -> MainTab.BankList
     MainTab.BankReview -> MainTab.BankDetail
-    MainTab.BankBatchAnalysis -> MainTab.BankDetail
+    MainTab.BankBatchAnalysis,
+    MainTab.BankOrganizer -> MainTab.BankDetail
     MainTab.RecordDetail -> MainTab.Records
     MainTab.PracticeQuickEdit -> MainTab.Practice
     MainTab.CloudBackup -> MainTab.DataManagement
@@ -473,13 +476,19 @@ fun ShirohaAppShell() {
                             onGoExam = { navigateTo(MainTab.Exam) },
                             onOpenReview = { navigateTo(MainTab.BankReview) },
                             onPracticeChapter = { practiceBank(it.bankId, it.chapterIds) },
-                            onOpenBatchAnalysis = { navigateTo(MainTab.BankBatchAnalysis) }
+                            onOpenBatchAnalysis = { navigateTo(MainTab.BankBatchAnalysis) },
+                            onOpenOrganizer = { navigateTo(MainTab.BankOrganizer) }
                         )
                         MainTab.BankReview -> BankReviewScreen(
                             bankId = detailBankId,
                             onBack = { navigateBack() }
                         )
                         MainTab.BankBatchAnalysis -> BankBatchAnalysisScreen(
+                            bankId = detailBankId,
+                            onBack = { navigateBack() },
+                            onOpenAiSettings = { navigateTo(MainTab.AiSettings) }
+                        )
+                        MainTab.BankOrganizer -> BankOrganizerScreen(
                             bankId = detailBankId,
                             onBack = { navigateBack() },
                             onOpenAiSettings = { navigateTo(MainTab.AiSettings) }

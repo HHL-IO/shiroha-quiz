@@ -1269,6 +1269,25 @@ object QuizRepository {
         return true
     }
 
+    fun applyOrganizedBank(context: Context, updatedBank: QuizBank): Boolean {
+        appContext = context.applicationContext
+        val bankIndex = banks.indexOfFirst { it.id == updatedBank.id }
+        if (bankIndex < 0) return false
+        banks[bankIndex] = banks[bankIndex].copy(chapters = updatedBank.chapters)
+        return replaceBankQuestions(context, updatedBank.id, updatedBank.questions)
+    }
+
+    fun exportBankSnapshotJson(bankId: String): String? {
+        val bank = banks.firstOrNull { it.id == bankId } ?: return null
+        return banksToJson(listOf(bank))
+    }
+
+    fun restoreBankSnapshotJson(context: Context, bankId: String, snapshotJson: String): Boolean {
+        val restored = runCatching { parseBanksJson(snapshotJson) }.getOrNull()
+            ?.firstOrNull { it.id == bankId } ?: return false
+        return applyOrganizedBank(context, restored)
+    }
+
     fun deleteQuestion(context: Context, bankId: String, questionId: String): Boolean {
         appContext = context.applicationContext
         val bank = banks.firstOrNull { it.id == bankId } ?: return false
