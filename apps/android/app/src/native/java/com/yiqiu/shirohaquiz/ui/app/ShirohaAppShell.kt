@@ -79,7 +79,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.ui.components.AnimatedNavIcon
 import com.yiqiu.shirohaquiz.ui.components.DocumentTaskCapsule
+import com.yiqiu.shirohaquiz.ui.components.NavIconKind
 import com.yiqiu.shirohaquiz.ui.screens.AboutScreen
 import com.yiqiu.shirohaquiz.ui.screens.AiSettingsScreen
 import com.yiqiu.shirohaquiz.ui.screens.BankDetailScreen
@@ -145,6 +147,14 @@ private enum class MainTab(
     LanSync("局域网同步", Icons.Rounded.ImportExport, showInBottomBar = false),
     StandardFormat("标准格式", Icons.Rounded.ImportExport, showInBottomBar = false),
     About("关于", Icons.Rounded.Settings, showInBottomBar = false)
+}
+
+private fun MainTab.navIconKind(): NavIconKind = when (this) {
+    MainTab.Home -> NavIconKind.HOME
+    MainTab.Practice -> NavIconKind.PRACTICE
+    MainTab.Insights -> NavIconKind.INSIGHTS
+    MainTab.Import -> NavIconKind.IMPORT
+    else -> NavIconKind.ME
 }
 
 private fun MainTab.fallbackBackTarget(): MainTab? = when (this) {
@@ -628,18 +638,6 @@ private fun ShirohaSideNavigation(
         MainTab.entries.filter { it.showInBottomBar }.forEach { tab ->
             val selected = selectedTab == tab
             var tapCount by remember(tab) { mutableIntStateOf(0) }
-            val bounce = remember(tab) { Animatable(0f) }
-            LaunchedEffect(tapCount) {
-                if (tapCount == 0) return@LaunchedEffect
-                bounce.snapTo(1f)
-                bounce.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
-            }
             NavigationRailItem(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                 selected = selected,
@@ -648,17 +646,10 @@ private fun ShirohaSideNavigation(
                     onTabClick(tab)
                 },
                 icon = {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(ShirohaDimens.BottomNavIconSize)
-                            .graphicsLayer {
-                                val hop = 1f + 0.16f * bounce.value
-                                scaleX = hop
-                                scaleY = hop
-                                translationY = -3.dp.toPx() * bounce.value
-                            }
+                    AnimatedNavIcon(
+                        kind = tab.navIconKind(),
+                        tint = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                        tapTrigger = tapCount
                     )
                 },
                 label = {
@@ -692,31 +683,18 @@ private fun ShirohaBottomNavItem(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     var tapCount by remember { mutableIntStateOf(0) }
-    val bounce = remember { Animatable(0f) }
-    val pulse = remember { Animatable(0f) }
-    val accentColor = MaterialTheme.colorScheme.primary
+    val glow = remember { Animatable(0f) }
     LaunchedEffect(tapCount) {
         if (tapCount == 0) return@LaunchedEffect
-        launch {
-            bounce.snapTo(1f)
-            bounce.animateTo(
-                targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-        }
-        launch {
-            pulse.snapTo(0f)
-            pulse.animateTo(
-                targetValue = 1f,
-                animationSpec = tween(durationMillis = 360, easing = ShirohaPageEaseOut)
-            )
-        }
+        glow.snapTo(1f)
+        glow.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = 360, easing = ShirohaPageEaseOut)
+        )
     }
+    val baseBgAlpha = if (selected) 0.10f else 0f
     val backgroundColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
+        targetValue = MaterialTheme.colorScheme.primary.copy(alpha = (baseBgAlpha + 0.08f * glow.value).coerceIn(0f, 0.22f)),
         animationSpec = tween(durationMillis = ShirohaMotion.BottomNavMillis),
         label = "bottom_nav_bg"
     )
@@ -750,50 +728,18 @@ private fun ShirohaBottomNavItem(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    val p = pulse.value
-                    if (p > 0f && p < 1f) {
-                        val center = Offset(size.width / 2f, size.height * 0.42f)
-                        val haloAlpha = (1f - p) * 0.28f
-                        drawCircle(
-                            color = accentColor.copy(alpha = haloAlpha),
-                            radius = 10.dp.toPx() + 18.dp.toPx() * p,
-                            center = center,
-                            style = Stroke(width = 1.6.dp.toPx())
-                        )
-                        val dotDist = 10.dp.toPx() + 12.dp.toPx() * p
-                        val dotAlpha = (1f - p) * 0.48f
-                        val dotRadius = 2.dp.toPx() * (1f - 0.35f * p)
-                        listOf(
-                            Offset(dotDist, -dotDist * 0.55f),
-                            Offset(-dotDist, -dotDist * 0.55f),
-                            Offset(dotDist * 0.72f, dotDist * 0.65f),
-                            Offset(-dotDist * 0.72f, dotDist * 0.65f)
-                        ).forEach { offset ->
-                            drawCircle(
-                                color = accentColor.copy(alpha = dotAlpha),
-                                radius = dotRadius,
-                                center = center + offset
-                            )
-                        }
-                    }
-                }
                 .padding(horizontal = ShirohaDimens.BottomNavItemHorizontalPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Icon(
-                imageVector = tab.icon,
-                contentDescription = null,
+            AnimatedNavIcon(
+                kind = tab.navIconKind(),
                 tint = contentColor,
-                modifier = Modifier
-                    .size(ShirohaDimens.BottomNavIconSize)
-                    .graphicsLayer {
-                        val totalScale = iconScale + 0.16f * bounce.value
-                        scaleX = totalScale
-                        scaleY = totalScale
-                        translationY = -3.5.dp.toPx() * bounce.value
-                    }
+                tapTrigger = tapCount,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
             )
             Text(
                 text = tab.title,
