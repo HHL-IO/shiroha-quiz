@@ -214,6 +214,7 @@ object QuizRepository {
     private const val KEY_PRACTICE_OPTION_SHUFFLE_ENABLED = "practice_option_shuffle_enabled"
     private const val KEY_PRACTICE_PREFER_UNSEEN_ENABLED = "practice_prefer_unseen_enabled"
     private const val KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED = "practice_haptic_feedback_enabled"
+    private const val KEY_SYNC_TOMBSTONES = "sync_tombstones_json"
     private const val KEY_SCREEN_READER_ASSIST_ENABLED = "screen_reader_assist_enabled"
     private const val KEY_EXAM_AUTO_NEXT_ENABLED = "exam_auto_next_enabled"
     private const val KEY_EXAM_OPTION_SHUFFLE_ENABLED = "exam_option_shuffle_enabled"
@@ -327,6 +328,8 @@ object QuizRepository {
     var practicePreferUnseenEnabled by mutableStateOf(false)
         private set
     var practiceHapticFeedbackEnabled by mutableStateOf(true)
+        private set
+    internal var syncTombstones by mutableStateOf(com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY)
         private set
     var practiceIsWrongBookSession by mutableStateOf(false)
         private set
@@ -656,6 +659,11 @@ object QuizRepository {
         practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
         practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
         practiceHapticFeedbackEnabled = prefs.getBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, true)
+        syncTombstones = runCatching {
+            val raw = prefs.getString(KEY_SYNC_TOMBSTONES, null)
+            if (raw.isNullOrBlank()) com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY
+            else com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.fromJson(JSONObject(raw))
+        }.getOrDefault(com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY)
         screenReaderAssistEnabled = prefs.getBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, false)
         examAutoNextEnabled = prefs.getBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, false)
         examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
@@ -996,6 +1004,7 @@ object QuizRepository {
     fun deleteBank(context: Context, bankId: String) {
         appContext = context.applicationContext
         val removingBank = banks.firstOrNull { it.id == bankId } ?: return
+        syncTombstones = syncTombstones.withDeletedBank(bankId)
         BankAnalysisDrafts.save(context, bankId, emptyMap())
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().remove("batch_analysis_undo:$bankId").apply()
@@ -1326,6 +1335,7 @@ object QuizRepository {
         val bank = banks.firstOrNull { it.id == bankId } ?: return false
         val updatedQuestions = bank.questions.filterNot { it.id == questionId }
         if (updatedQuestions.size == bank.questions.size) return false
+        syncTombstones = syncTombstones.withDeletedQuestion(bankId, questionId)
         return replaceBankQuestions(context, bankId, updatedQuestions)
     }
 
@@ -2181,7 +2191,8 @@ object QuizRepository {
     }
 
     fun removeWrongQuestion(entry: WrongQuestionEntry) {
-        wrongBook.removeAll { it.bankId == entry.bankId && it.question.id == entry.question.id }
+        val removed = wrongBook.removeAll { it.bankId == entry.bankId && it.question.id == entry.question.id }
+        if (removed) syncTombstones = syncTombstones.withRemovedWrong(entry.bankId, entry.question.id)
         persist()
     }
 
@@ -2251,6 +2262,9 @@ object QuizRepository {
     fun wrongBookActiveCount(): Int = reviewDueWrongEntries().size
 
     fun clearWrongBook() {
+        if (wrongBook.isNotEmpty()) {
+            syncTombstones = syncTombstones.withRemovedWrongBatch(wrongBook.map { it.bankId to it.question.id })
+        }
         wrongBook.clear()
         persist()
     }
@@ -2331,6 +2345,7 @@ object QuizRepository {
         val bank = currentPracticeSourceBank() ?: return false
         val sessionKey = currentPracticeSessionKey()
         val removed = wrongBook.removeAll { it.bankId == bank.id && it.question.id == question.id }
+        if (removed) syncTombstones = syncTombstones.withRemovedWrong(bank.id, question.id)
         var updatedSession = false
         if (sessionKey != null) {
             val existingResult = practiceAnswerResults[sessionKey]
@@ -2390,6 +2405,7 @@ object QuizRepository {
         favoriteQuestions.removeAll { it.bankId == bank.id && it.question.id == question.id }
         val key = questionKey(question)
         slashedQuestions.removeAll { it.bankId == bank.id && it.questionKey == key }
+        syncTombstones = syncTombstones.withDeletedQuestion(bank.id, question.id)
 
         val currentIndex = practiceIndex
         val currentSessionKey = practiceSessionKeyAt(currentIndex).orEmpty()
@@ -2431,7 +2447,10 @@ object QuizRepository {
         appContext = context.applicationContext
         val key = questionKey(question)
         val removed = slashedQuestions.removeAll { it.bankId == bankId && it.questionKey == key }
-        if (removed) persist()
+        if (removed) {
+            syncTombstones = syncTombstones.withRemovedSlashed(bankId, key)
+            persist()
+        }
         return removed
     }
 
@@ -2452,6 +2471,7 @@ object QuizRepository {
         val index = favoriteQuestions.indexOfFirst { it.bankId == bank.id && it.question.id == question.id }
         if (index >= 0) {
             favoriteQuestions.removeAt(index)
+            syncTombstones = syncTombstones.withRemovedFavorite(bank.id, question.id)
         } else {
             favoriteQuestions.add(
                 0,
@@ -2468,7 +2488,10 @@ object QuizRepository {
     }
 
     fun removeFavoriteQuestion(entry: FavoriteQuestionEntry) {
-        favoriteQuestions.removeAll { it.bankId == entry.bankId && it.question.id == entry.question.id }
+        val removed = favoriteQuestions.removeAll { it.bankId == entry.bankId && it.question.id == entry.question.id }
+        if (removed) {
+            syncTombstones = syncTombstones.withRemovedFavorite(entry.bankId, entry.question.id)
+        }
         persist()
     }
 
@@ -3625,7 +3648,8 @@ object QuizRepository {
                 favorites = current.favorites,
                 records = current.records,
                 slashed = current.slashed,
-                activeBankId = current.activeBankId
+                activeBankId = current.activeBankId,
+                tombstones = current.tombstones
             )
         )
     }
@@ -3646,7 +3670,8 @@ object QuizRepository {
                     favorites = local.favorites,
                     records = local.records,
                     slashed = local.slashed,
-                    activeBankId = local.activeBankId
+                    activeBankId = local.activeBankId,
+                    tombstones = local.tombstones
                 ),
                 remote = com.yiqiu.shirohaquiz.sync.merge.MergeableQuizSnapshot(
                     banks = materialized.banks,
@@ -3654,7 +3679,8 @@ object QuizRepository {
                     favorites = materialized.favorites,
                     records = materialized.records,
                     slashed = materialized.slashed,
-                    activeBankId = materialized.activeBankId
+                    activeBankId = materialized.activeBankId,
+                    tombstones = materialized.tombstones
                 )
             )
             if (!mergeResult.changed) {
@@ -3667,7 +3693,8 @@ object QuizRepository {
                 favorites = mergeResult.snapshot.favorites,
                 records = mergeResult.snapshot.records,
                 slashed = mergeResult.snapshot.slashed,
-                activeBankId = mergeResult.snapshot.activeBankId
+                activeBankId = mergeResult.snapshot.activeBankId,
+                tombstones = mergeResult.snapshot.tombstones
             )
             val safetyDir = File(context.noBackupFilesDir, "cloud_restore_safety")
             if (safetyDir.isDirectory || safetyDir.mkdirs()) {
@@ -3679,8 +3706,12 @@ object QuizRepository {
             }
             val mergedPrefs = contentPreferences(merged)
             check(writeContentPreferences(context, mergedPrefs)) { "合并结果持久化失败" }
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString(KEY_SYNC_TOMBSTONES, merged.tombstones.toJson().toString())
+                .commit()
             Snapshot.withMutableSnapshot {
                 publishBackupContent(merged)
+                syncTombstones = merged.tombstones
             }
             true to mergeResult.stats.toSummary()
         } catch (failure: Exception) {
@@ -3792,7 +3823,8 @@ object QuizRepository {
         val favorites: List<FavoriteQuestionEntry>,
         val records: List<StudyRecord>,
         val slashed: List<SlashedQuestionEntry>,
-        val activeBankId: String?
+        val activeBankId: String?,
+        val tombstones: com.yiqiu.shirohaquiz.sync.merge.SyncTombstones = com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.EMPTY
     )
 
     private data class ValidatedBackup(
@@ -3803,7 +3835,7 @@ object QuizRepository {
 
     private fun currentBackupContent() = BackupContent(
         banks.toList(), wrongBook.toList(), favoriteQuestions.toList(), studyRecords.toList(),
-        slashedQuestions.toList(), activeBankId
+        slashedQuestions.toList(), activeBankId, syncTombstones
     )
 
     // These session metadata fields are not Compose state, so snapshot abort cannot restore them.
@@ -4187,8 +4219,10 @@ object QuizRepository {
             }
             val repairedBanks = parsedBanks.map { repairs.getValue(it.id).bank }
             require(sanitizeSlashedEntries(repairedSlashed, repairedBanks).size == slashed.size) { "Slashed state would be discarded" }
+            val tombstones = com.yiqiu.shirohaquiz.sync.merge.SyncTombstones.fromJson(root.optJSONObject("syncTombstones"))
             val content = BackupContent(repairedBanks, repairedWrong, repairedFavorites, repairedRecords, repairedSlashed,
-                root.optString("activeBankId").takeIf { it in bankIds } ?: repairedBanks.firstOrNull()?.id)
+                root.optString("activeBankId").takeIf { it in bankIds } ?: repairedBanks.firstOrNull()?.id,
+                tombstones)
             val assets = entries.filterKeys { it.startsWith("assets/") }
             contentQuestions(content).forEach { validateBackupQuestionAssets(it, assets) }
             val sourceVersion = listOf("schemaVersion", "version").firstOrNull { root.has(it) && !root.isNull(it) }
@@ -4804,6 +4838,7 @@ object QuizRepository {
         if (includeSlashedQuestions) root.put("slashedQuestions", JSONArray(slashedQuestionsToJson(slashedQuestions)))
         if (includeFavorites) root.put("favoriteQuestions", JSONArray(favoriteQuestionsToJson(favoriteQuestions, assetMapping)))
         if (includeStudyRecords) root.put("studyRecords", JSONArray(studyRecordsToJson(studyRecords, assetMapping)))
+        if (includeStudyRecords && !syncTombstones.isEmpty) root.put("syncTombstones", syncTombstones.toJson())
         return root
     }
 
@@ -6567,6 +6602,7 @@ object QuizRepository {
             .putBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, practiceOptionShuffleEnabled)
             .putBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, practicePreferUnseenEnabled)
             .putBoolean(KEY_PRACTICE_HAPTIC_FEEDBACK_ENABLED, practiceHapticFeedbackEnabled)
+            .putString(KEY_SYNC_TOMBSTONES, if (syncTombstones.isEmpty) null else syncTombstones.toJson().toString())
             .putBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, screenReaderAssistEnabled)
             .putBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, examAutoNextEnabled)
             .putBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, examOptionShuffleEnabled)

@@ -18,7 +18,8 @@ internal data class MergeableQuizSnapshot(
     val favorites: List<FavoriteQuestionEntry>,
     val records: List<StudyRecord>,
     val slashed: List<SlashedQuestionEntry>,
-    val activeBankId: String?
+    val activeBankId: String?,
+    val tombstones: SyncTombstones = SyncTombstones.EMPTY
 )
 
 internal data class QuizMergeStats(
@@ -57,10 +58,14 @@ internal object QuizDataMerger {
 
     fun merge(local: MergeableQuizSnapshot, remote: MergeableQuizSnapshot): QuizMergeResult {
         val localHash = contentFingerprint(local)
+        val mergedTombstones = local.tombstones.merge(remote.tombstones)
 
         val localBanksById = local.banks.associateBy { it.id }
         val remoteBanksById = remote.banks.associateBy { it.id }
-        val allBankIds = (local.banks.map { it.id } + remote.banks.map { it.id }).distinct().sorted()
+        val allBankIds = (local.banks.map { it.id } + remote.banks.map { it.id })
+            .distinct()
+            .filterNot { it in mergedTombstones.deletedBanks }
+            .sorted()
 
         var addedBanks = 0
         var addedQuestions = 0
@@ -69,7 +74,7 @@ internal object QuizDataMerger {
         val mergedBanks = allBankIds.map { bankId ->
             val lBank = localBanksById[bankId]
             val rBank = remoteBanksById[bankId]
-            when {
+            val rawBank = when {
                 lBank == null && rBank != null -> {
                     addedBanks++
                     addedQuestions += rBank.questions.size
@@ -98,11 +103,41 @@ internal object QuizDataMerger {
                     )
                 }
             }
+            val aliveQuestions = rawBank.questions.filterNot { q ->
+                "$bankId#${q.id}" in mergedTombstones.deletedQuestions
+            }
+            val aliveIds = aliveQuestions.map { it.id }.toSet()
+            rawBank.copy(
+                questions = aliveQuestions,
+                practicedIds = rawBank.practicedIds.filterTo(sortedSetOf()) { it in aliveIds },
+                studyNotes = rawBank.studyNotes.filterKeys { it in aliveIds }.toSortedMap()
+            )
         }
 
         val mergedWrong = mergeWrongEntries(local.wrong, remote.wrong)
+            .filterNot { entry ->
+                val key = "${entry.bankId}#${entry.question.id}"
+                val activity = maxOf(entry.lastWrongAt, entry.lastReviewedAt ?: 0L, entry.lastCorrectAt ?: 0L, entry.timestamp)
+                val removedAt = mergedTombstones.removedWrong[key]
+                entry.bankId in mergedTombstones.deletedBanks ||
+                    key in mergedTombstones.deletedQuestions ||
+                    (removedAt != null && activity <= removedAt)
+            }
         val mergedFavorites = mergeFavorites(local.favorites, remote.favorites)
+            .filterNot { entry ->
+                val key = "${entry.bankId}#${entry.question.id}"
+                val removedAt = mergedTombstones.removedFavorites[key]
+                entry.bankId in mergedTombstones.deletedBanks ||
+                    key in mergedTombstones.deletedQuestions ||
+                    (removedAt != null && entry.favoritedAt <= removedAt)
+            }
         val mergedSlashed = mergeSlashed(local.slashed, remote.slashed)
+            .filterNot { entry ->
+                val key = "${entry.bankId}#${entry.questionKey}"
+                val removedAt = mergedTombstones.removedSlashed[key]
+                entry.bankId in mergedTombstones.deletedBanks ||
+                    (removedAt != null && entry.slashedAt <= removedAt)
+            }
         val mergedRecords = (local.records + remote.records)
             .distinctBy { it.id }
             .sortedWith(compareByDescending<StudyRecord> { it.timestamp }.thenBy { it.id })
@@ -118,7 +153,8 @@ internal object QuizDataMerger {
             favorites = mergedFavorites,
             records = mergedRecords,
             slashed = mergedSlashed,
-            activeBankId = activeBankId
+            activeBankId = activeBankId,
+            tombstones = mergedTombstones
         )
         val mergedHash = contentFingerprint(mergedSnapshot)
         val changed = mergedHash != localHash
@@ -377,6 +413,7 @@ internal object QuizDataMerger {
             .put("fav", favArr)
             .put("slash", slashArr)
             .put("rec", recArr)
+            .put("tomb", snapshot.tombstones.canonicalJson())
         val digest = MessageDigest.getInstance("SHA-256").digest(root.toString().toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it.toInt() and 255) }
     }

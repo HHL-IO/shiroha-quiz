@@ -109,4 +109,52 @@ class QuizDataMergerTest {
         val secondPass = QuizDataMerger.merge(phoneAfter.snapshot, tabletAfter.snapshot)
         assertFalse(secondPass.changed)
     }
+
+    @Test
+    fun merge_propagatesDeleteTombstonesAndRevivesNewerWrongEntry() {
+        val q1 = q("q1", "保留题")
+        val q2 = q("q2", "待删除题")
+        val q3 = q("q3", "移出错题后再答错")
+
+        val pad = MergeableQuizSnapshot(
+            banks = listOf(QuizBank("b1", "库", listOf(q1, q3))),
+            wrong = emptyList(),
+            favorites = emptyList(),
+            records = emptyList(),
+            slashed = emptyList(),
+            activeBankId = "b1",
+            tombstones = com.yiqiu.shirohaquiz.sync.merge.SyncTombstones()
+                .withDeletedQuestion("b1", "q2", at = 500L)
+                .withRemovedWrong("b1", "q3", at = 500L)
+        )
+        val phone = MergeableQuizSnapshot(
+            banks = listOf(QuizBank("b1", "库", listOf(q1, q2, q3))),
+            wrong = listOf(
+                WrongQuestionEntry("b1", "库", q2, listOf("B"), "练习", 100L, lastWrongAt = 100L),
+                WrongQuestionEntry("b1", "库", q3, listOf("B"), "练习", 200L, lastWrongAt = 200L)
+            ),
+            favorites = listOf(FavoriteQuestionEntry("b1", "库", q2, 100L)),
+            records = emptyList(),
+            slashed = emptyList(),
+            activeBankId = "b1"
+        )
+
+        val padMerged = QuizDataMerger.merge(pad, phone)
+        val phoneMerged = QuizDataMerger.merge(phone, pad)
+        assertEquals(listOf("q1", "q3"), padMerged.snapshot.banks.single().questions.map { it.id })
+        assertEquals(listOf("q1", "q3"), phoneMerged.snapshot.banks.single().questions.map { it.id })
+        assertTrue(phoneMerged.snapshot.wrong.isEmpty())
+        assertTrue(phoneMerged.snapshot.favorites.isEmpty())
+        assertEquals(
+            QuizDataMerger.contentFingerprint(padMerged.snapshot),
+            QuizDataMerger.contentFingerprint(phoneMerged.snapshot)
+        )
+
+        // Getting q3 wrong again strictly AFTER removedAt=500 revives it cleanly
+        val phoneLater = phoneMerged.snapshot.copy(
+            wrong = listOf(WrongQuestionEntry("b1", "库", q3, listOf("B"), "练习", 900L, lastWrongAt = 900L))
+        )
+        val revived = QuizDataMerger.merge(padMerged.snapshot, phoneLater)
+        assertEquals(listOf("q3"), revived.snapshot.wrong.map { it.question.id })
+    }
 }
