@@ -82,6 +82,7 @@ internal fun AskDialog(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var input by rememberSaveable(bank, question.id) { mutableStateOf("") }
+    var quickPromptsHidden by rememberSaveable(bank, question.id) { mutableStateOf(false) }
     val localSessionId = remember(bank, question.id) { java.util.UUID.randomUUID().toString() }
     val sessionId = externalSessionId ?: localSessionId
     var localTurns by remember(bank, question.id) { mutableStateOf(emptyList<Pair<String, String>>()) }
@@ -96,6 +97,32 @@ internal fun AskDialog(
     val note = Quiz.noteFor(bank, question.id) ?: StudyNote()
     val canSave = remember(bank, question.id) {
         bank != null && Quiz.banks.any { it.id == bank && it.questions.any { q -> q.id == question.id } }
+    }
+    val quickPrompts = remember(submitted) {
+        if (submitted) listOf("解释这题", "为什么选这个答案", "拆解干扰项", "总结记忆口诀")
+        else listOf("解释这题", "梳理核心考点", "对比各选项差异", "给一点解题思路")
+    }
+    fun submitPrompt(rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isBlank() || loading) return
+        quickPromptsHidden = true
+        val history = turns.joinToString("\n\n") { (q, a) -> "我 · $q\nAI · $a" }
+        error = null
+        loading = true
+        scope.launch {
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    ShirohaAiClient.askConcept(Quiz.aiApiBaseUrl, Quiz.aiApiKey, Quiz.aiModelName,
+                        Quiz.aiTimeoutSeconds, question, submitted, history, query, Quiz.askStyle, Quiz.askInstruction, Quiz.aiInstructions, sessionId)
+                }
+                setTurns(turns + (query to reply))
+                input = ""
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (failure: Exception) {
+                error = failure.message ?: "提问失败，请检查 AI 设置。"
+            } finally { loading = false }
+        }
     }
     LaunchedEffect(turns.size) {
         if (turns.isNotEmpty()) {
@@ -149,30 +176,28 @@ internal fun AskDialog(
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, maxLines = 3) }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (!quickPromptsHidden && turns.isEmpty() && !loading) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    quickPrompts.forEach { prompt ->
+                        SuggestionChip(
+                            onClick = {
+                                quickPromptsHidden = true
+                                submitPrompt(prompt)
+                            },
+                            label = { Text(prompt, style = MaterialTheme.typography.labelMedium) }
+                        )
+                    }
+                }
+            }
             Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(input, { input = it }, Modifier.weight(1f),
                     placeholder = { Text(if (turns.isEmpty()) "输入问题" else "继续追问") }, enabled = !loading, maxLines = 3)
-                Button(enabled = !loading && input.isNotBlank(), onClick = {
-                    val query = input.trim()
-                    val history = turns.joinToString("\n\n") { (q, a) -> "我 · $q\nAI · $a" }
-                    error = null
-                    loading = true
-                    scope.launch {
-                        try {
-                            val reply = withContext(Dispatchers.IO) {
-                                ShirohaAiClient.askConcept(Quiz.aiApiBaseUrl, Quiz.aiApiKey, Quiz.aiModelName,
-                                    Quiz.aiTimeoutSeconds, question, submitted, history, query, Quiz.askStyle, Quiz.askInstruction, Quiz.aiInstructions, sessionId)
-                            }
-                            setTurns(turns + (query to reply))
-                            input = ""
-                        } catch (cancel: CancellationException) {
-                            throw cancel
-                        } catch (failure: Exception) {
-                            error = failure.message ?: "提问失败，请检查 AI 设置。"
-                        } finally { loading = false }
-                    }
-                }) { Text("发送") }
+                Button(enabled = !loading && input.isNotBlank(), onClick = { submitPrompt(input) }) { Text("发送") }
             }
         }
     }

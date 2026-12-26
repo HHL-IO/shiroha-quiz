@@ -533,6 +533,35 @@ fun PracticeScreen(
 
         if (QuizRepository.practiceQuestions.isEmpty()) {
             var confirmNew by remember { mutableStateOf(false) }
+            var showAiPicker by remember { mutableStateOf(false) }
+            if (showAiPicker) {
+                val pickerCandidates = remember(eligible, filter, QuizRepository.banks.toList()) {
+                    QuizRepository.filterProgress(eligible)
+                }
+                com.yiqiu.shirohaquiz.ui.components.AiQuestionPickerSheet(
+                    candidates = pickerCandidates,
+                    targetBankIds = pickerCandidates.map { it.bankId }.toSet(),
+                    targetBankNames = pickerCandidates.map { it.bankName }.toSet(),
+                    isWrongBook = false,
+                    onStartPickedPractice = { orderedSources, label ->
+                        showAiPicker = false
+                        val started = QuizRepository.startPracticeSession(
+                            questionCount = orderedSources.size,
+                            allowedTypes = orderedSources.map { it.question.type }.toSet(),
+                            sourceItems = orderedSources,
+                            sourceLabel = label,
+                            randomize = false,
+                            practiceMode = if (setupReciteMode) QuizRepository.PRACTICE_MODE_INSTANT else selectedPracticeMode,
+                            batchGroupSize = selectedBatchGroupSize.coerceIn(1, orderedSources.size.coerceAtLeast(1)),
+                            reciteMode = setupReciteMode
+                        )
+                        if (started && QuizRepository.savedRoundLabel != null) {
+                            QuizRepository.discardSavedRound()
+                        }
+                    },
+                    onDismiss = { showAiPicker = false }
+                )
+            }
             QuizRepository.savedRoundLabel?.let { label ->
                 if (confirmNew) {
                     AlertDialog(
@@ -638,6 +667,7 @@ fun PracticeScreen(
                 onSelectBatchGroupSize = { count, mode ->
                     QuizRepository.setPreferredPracticeBatchSize(context, mode, customSize = count.takeIf { mode == "custom" })
                 },
+                onOpenAiPicker = { showAiPicker = true },
                 onStartPractice = {
                     if (QuizRepository.savedRoundLabel != null) confirmNew = true else startPracticeWithSettings()
                 }
@@ -2689,6 +2719,7 @@ private fun PracticeSetupPanel(
     onSelectQuestionCount: (Int, String) -> Unit,
     onSelectQuestionRange: (IntRange) -> Unit,
     onSelectBatchGroupSize: (Int, String) -> Unit,
+    onOpenAiPicker: () -> Unit = {},
     onStartPractice: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2790,6 +2821,7 @@ private fun PracticeSetupPanel(
                         PracticeSetupChoice("顺序刷题", sequential, Modifier.weight(1f)) {
                             onSelectPracticeOrderMode(QuizRepository.PRACTICE_ORDER_SEQUENTIAL)
                         }
+                        PracticeSetupChoice("AI 选题", false, Modifier.weight(1f), onClick = onOpenAiPicker)
                     }
                     Spacer(Modifier.height(ShirohaSpacing.Sm))
                     Row(

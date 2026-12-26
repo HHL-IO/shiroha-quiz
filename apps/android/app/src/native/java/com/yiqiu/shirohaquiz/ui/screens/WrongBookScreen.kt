@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
@@ -189,6 +190,7 @@ fun WrongBookScreen(
     var customReviewCountText by remember(customReviewCount) { mutableStateOf(customReviewCount.toString()) }
     var showCustomReviewCountDialog by remember { mutableStateOf(false) }
     var showClearWrongBookConfirm by remember { mutableStateOf(false) }
+    var showAiPicker by remember { mutableStateOf(false) }
     var shuffleSeed by rememberSaveable { mutableStateOf(System.currentTimeMillis()) }
 
     val rememberCurrentWrongBookState = {
@@ -326,6 +328,44 @@ fun WrongBookScreen(
                 rememberCurrentWrongBookState()
                 showCustomReviewCountDialog = false
             }
+        )
+    }
+
+    if (showAiPicker) {
+        val pickerCandidates = remember(reviewCandidates, banks) {
+            reviewCandidates.map { entry ->
+                com.yiqiu.shirohaquiz.state.PracticeQuestionSource(
+                    bankId = entry.bankId,
+                    bankName = entry.bankName,
+                    groupName = banks.firstOrNull { it.id == entry.bankId }?.groupName ?: DEFAULT_BANK_GROUP_NAME,
+                    question = entry.question
+                )
+            }
+        }
+        val entryMap = remember(reviewCandidates) {
+            reviewCandidates.associateBy { "${it.bankId}#${it.question.id}" }
+        }
+        val targetBankIds = selectedBank?.let { setOf(it.id) } ?: reviewCandidates.map { it.bankId }.toSet()
+        val targetBankNames = selectedBank?.let { setOf(it.name) } ?: reviewCandidates.map { it.bankName }.toSet()
+        com.yiqiu.shirohaquiz.ui.components.AiQuestionPickerSheet(
+            candidates = pickerCandidates,
+            targetBankIds = targetBankIds,
+            targetBankNames = targetBankNames,
+            isWrongBook = true,
+            onStartPickedPractice = { orderedSources, label ->
+                showAiPicker = false
+                val orderedEntries = orderedSources.mapNotNull { entryMap["${it.bankId}#${it.question.id}"] }
+                if (orderedEntries.isNotEmpty() && QuizRepository.startWrongBookPractice(
+                        entries = orderedEntries,
+                        includeMastered = filter != WrongBookFilter.NOT_MASTERED,
+                        sourceLabel = label,
+                        randomize = false
+                    )
+                ) {
+                    onGoPractice()
+                }
+            },
+            onDismiss = { showAiPicker = false }
         )
     }
 
@@ -749,6 +789,18 @@ fun WrongBookScreen(
                 }
 
                 Spacer(Modifier.height(16.dp))
+                ActionPillButton(
+                    icon = Icons.Rounded.AutoAwesome,
+                    text = "AI 选题（结合诊断报告 · 临时题序）",
+                    primary = false,
+                    enabled = reviewCandidates.isNotEmpty(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    fillWidthContent = true,
+                    onClick = { showAiPicker = true }
+                )
+                Spacer(Modifier.height(10.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
