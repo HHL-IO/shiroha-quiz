@@ -331,7 +331,32 @@ object QuizRepository {
     var practiceIsWrongBookSession by mutableStateOf(false)
         private set
     internal val practiceAiDraftCache = mutableStateMapOf<String, Any>()
+    internal var practiceAskChatKey by mutableStateOf<String?>(null)
+        private set
+    internal var practiceAskChatSessionId by mutableStateOf(UUID.randomUUID().toString())
+        private set
+    internal var practiceAskChatTurns by mutableStateOf<List<Pair<String, String>>>(emptyList())
+        private set
     private val practiceWrongUndoSnapshots = mutableMapOf<String, Pair<String, WrongQuestionEntry?>>()
+
+    internal fun ensurePracticeAskChatFor(sessionKey: String) {
+        if (practiceAskChatKey != sessionKey) {
+            practiceAskChatKey = sessionKey
+            practiceAskChatSessionId = UUID.randomUUID().toString()
+            practiceAskChatTurns = emptyList()
+        }
+    }
+
+    internal fun updatePracticeAskChatTurns(sessionKey: String, turns: List<Pair<String, String>>) {
+        ensurePracticeAskChatFor(sessionKey)
+        practiceAskChatTurns = turns
+    }
+
+    internal fun clearPracticeAskChat() {
+        practiceAskChatKey = null
+        practiceAskChatSessionId = UUID.randomUUID().toString()
+        practiceAskChatTurns = emptyList()
+    }
     var screenReaderAssistEnabled by mutableStateOf(false)
         private set
     var examAutoNextEnabled by mutableStateOf(false)
@@ -1682,6 +1707,7 @@ object QuizRepository {
         practiceDraftAnswers.clear()
         practiceQuestionBankIds.clear()
         practiceAiDraftCache.clear()
+        clearPracticeAskChat()
         practiceWrongUndoSnapshots.clear()
         practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()
@@ -5523,6 +5549,7 @@ object QuizRepository {
         practiceQuestionBankIds.clear()
         practiceQuestionSessionKeys = emptyList()
         practiceAiDraftCache.clear()
+        clearPracticeAskChat()
         practiceWrongUndoSnapshots.clear()
         practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()

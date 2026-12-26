@@ -376,9 +376,8 @@ class PracticeSetupLayoutTest {
                     assertEquals(setOf(0, 4), QuizRepository.reciteVisited.keys.toSet())
                     assertEquals(0, QuizRepository.practiceAnsweredCount())
                 } else if (sequential) {
-                    val answer = currentNodes().first { it.hasLabel("打开答题卡") }
-                    val ask = currentNodes().first { it.hasLabel("问 AI") }
-                    assertEquals(answer.size, ask.size)
+                    assertTrue(currentNodes().any { it.hasLabel("打开答题卡") })
+                    assertTrue(currentNodes().any { it.hasLabel("问 AI") })
                     click(currentNodes(), "添加学习笔记")
                     repeat(25) { frame() }
                     val sheet = sheetNodes()
@@ -414,19 +413,23 @@ class PracticeSetupLayoutTest {
             val all = currentNodes().filter { it.layoutInfo.isPlaced }
             if (answerStem != null) {
                 val viewport = all.single { it.config.getOrNull(SemanticsProperties.TestTag) == "practice_viewport" }
-                val exit = all.first { "退出练习" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+                val anchor = all.firstOrNull { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "问 AI" }
+                } ?: all.first { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "查看解析" }
+                }
                 val scroll = all.mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }.single()
-                val exitBottom = exit.positionInRoot.y + exit.size.height
+                val anchorBottom = anchor.positionInRoot.y + anchor.size.height
                 val viewportBottom = viewport.positionInRoot.y + viewport.size.height
                 val scrollable = scroll.maxValue()
                 if (expectAnswerScroll) {
                     assertTrue("长题仍应可滚动", scrollable > 0f)
-                    assertTrue("退出按钮应能通过滚动到达", exitBottom <= viewportBottom + scrollable + 1f)
+                    assertTrue("操作按钮应能通过滚动到达", anchorBottom <= viewportBottom + scrollable + 1f)
                 } else {
                     assertEquals("短题不应产生滚动", 0f, scrollable, 1f)
-                    assertTrue("退出按钮不应被拉到屏幕最底端", viewportBottom - exitBottom > 100f)
+                    assertTrue("操作按钮不应被拉到屏幕最底端", viewportBottom - anchorBottom > 100f)
                 }
-                return exit.size.height to scrollable
+                return anchor.size.height to scrollable
             }
             if (openImport) {
                 val viewport = all.single { it.config.getOrNull(SemanticsProperties.TestTag) == "import_viewport" }

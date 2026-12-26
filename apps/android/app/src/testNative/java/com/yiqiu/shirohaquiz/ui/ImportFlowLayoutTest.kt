@@ -430,7 +430,7 @@ class ImportFlowLayoutTest {
         frames()
         click("提交答案")
         check(Quiz.practiceLastResult?.correct == true)
-        shot("android-regular", "正确答案")
+        shot("android-regular", "解析")
     }
 
     private fun openTwoBanks(count: Int = 2) {

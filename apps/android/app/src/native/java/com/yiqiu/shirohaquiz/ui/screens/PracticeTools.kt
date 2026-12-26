@@ -70,12 +70,26 @@ internal fun ProgressChoices(seen: Int, total: Int, analysis: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AskDialog(question: Question, submitted: Boolean, bank: String?, close: () -> Unit) {
+internal fun AskDialog(
+    question: Question,
+    submitted: Boolean,
+    bank: String?,
+    externalSessionId: String? = null,
+    externalTurns: List<Pair<String, String>>? = null,
+    onExternalTurnsChange: ((List<Pair<String, String>>) -> Unit)? = null,
+    close: () -> Unit
+) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     var input by rememberSaveable(bank, question.id) { mutableStateOf("") }
-    val sessionId = remember(bank, question.id) { java.util.UUID.randomUUID().toString() }
-    var turns by remember(bank, question.id) { mutableStateOf(emptyList<Pair<String, String>>()) }
+    val localSessionId = remember(bank, question.id) { java.util.UUID.randomUUID().toString() }
+    val sessionId = externalSessionId ?: localSessionId
+    var localTurns by remember(bank, question.id) { mutableStateOf(emptyList<Pair<String, String>>()) }
+    val isPersistent = externalTurns != null && onExternalTurnsChange != null
+    val turns = if (isPersistent) externalTurns!! else localTurns
+    val setTurns: (List<Pair<String, String>>) -> Unit = { updated ->
+        if (isPersistent) onExternalTurnsChange!!.invoke(updated) else localTurns = updated
+    }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scroll = rememberScrollState()
@@ -104,7 +118,11 @@ internal fun AskDialog(question: Question, submitted: Boolean, bank: String?, cl
                     Text("想了解哪个概念？", style = MaterialTheme.typography.titleMedium)
                     Text(question.question, maxLines = 3, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                    Text("关闭后对话会清除，需要的回答可先复制或保存。", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (isPersistent) "当前题目内关闭后保留对话，切题或退出练习后自动清除。"
+                        else "关闭后对话会清除，需要的回答可先复制或保存。",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
                 turns.forEach { (query, reply) ->
                     Surface(Modifier.align(Alignment.End), shape = MaterialTheme.shapes.large,
@@ -146,7 +164,7 @@ internal fun AskDialog(question: Question, submitted: Boolean, bank: String?, cl
                                 ShirohaAiClient.askConcept(Quiz.aiApiBaseUrl, Quiz.aiApiKey, Quiz.aiModelName,
                                     Quiz.aiTimeoutSeconds, question, submitted, history, query, Quiz.askStyle, Quiz.askInstruction, Quiz.aiInstructions, sessionId)
                             }
-                            turns = turns + (query to reply)
+                            setTurns(turns + (query to reply))
                             input = ""
                         } catch (cancel: CancellationException) {
                             throw cancel

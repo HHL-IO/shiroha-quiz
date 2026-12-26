@@ -100,4 +100,21 @@ class PracticeActionsTest {
         assertTrue(QuizRepository.favoriteQuestions.isEmpty())
         assertEquals(listOf("q2"), QuizRepository.practiceQuestions.map { it.id })
     }
+
+    @Test
+    fun practiceAskChat_persistsPerQuestionAndClearsOnSwitchOrReset() {
+        QuizRepository.ensurePracticeAskChatFor("k1")
+        QuizRepository.updatePracticeAskChatTurns("k1", listOf("什么是FIFO?" to "先进先出"))
+        // Re-entering the same question keeps the conversation intact
+        QuizRepository.ensurePracticeAskChatFor("k1")
+        assertEquals(1, QuizRepository.practiceAskChatTurns.size)
+        // Switching question clears the conversation
+        QuizRepository.ensurePracticeAskChatFor("k2")
+        assertTrue(QuizRepository.practiceAskChatTurns.isEmpty())
+        // Updating and clearing on exit
+        QuizRepository.updatePracticeAskChatTurns("k2", listOf("问题" to "回答"))
+        assertEquals(1, QuizRepository.practiceAskChatTurns.size)
+        QuizRepository.clearPracticeAskChat()
+        assertTrue(QuizRepository.practiceAskChatTurns.isEmpty())
+    }
 }

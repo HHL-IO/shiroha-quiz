@@ -62,6 +62,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -1021,6 +1022,9 @@ fun PracticeScreen(
         val canShowSingleQuestionAiAnalysis = question.type != QuestionType.CLOZE && QuizRepository.aiSingleQuestionAnalysisEnabled && (isReciteMode || effectiveResult != null)
         val singleQuestionAiSession = (QuizRepository.practiceAiDraftCache[currentSessionKey] as? SingleQuestionAiSessionState)
             ?: SingleQuestionAiSessionState()
+        LaunchedEffect(currentSessionKey) {
+            QuizRepository.ensurePracticeAskChatFor(currentSessionKey)
+        }
         var showSingleQuestionAiReanalyzeConfirm by remember(currentSessionKey) { mutableStateOf(false) }
         var showSingleQuestionAiSaveConfirm by remember(currentSessionKey) { mutableStateOf(false) }
         val updateSingleQuestionAiSession: ((SingleQuestionAiSessionState) -> SingleQuestionAiSessionState) -> Unit = { transform ->
@@ -1276,8 +1280,10 @@ fun PracticeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CompactPracticeChip(
-                            if (isBatchPractice) "第 $batchGroupNumber 组 · ${QuizRepository.practiceIndex - batchGroupStart + 1} / $batchGroupTotal 题" else "第 $displayNumber / $displayTotal 题",
-                            selected = true
+                            text = if (isBatchPractice) "第 $batchGroupNumber 组 · ${QuizRepository.practiceIndex - batchGroupStart + 1} / $batchGroupTotal 题" else "第 $displayNumber / $displayTotal 题",
+                            selected = true,
+                            onClick = { showPracticeAnswerSheet = true },
+                            contentDesc = "打开答题卡"
                         )
                         CompactPracticeChip((if (question.isMatching) "B 型题" else typeLabel(question.type)))
                         if (isReciteMode) CompactPracticeChip("背题模式", selected = true)
@@ -1471,35 +1477,65 @@ fun PracticeScreen(
             }
             Spacer(Modifier.height(10.dp))
             if (!isReciteMode && isBatchBeforeSubmit && !isLandscapeTwoPane) {
-                ActionPillButton(
-                    Icons.Rounded.CheckCircle,
-                    if (batchMissingAnswerAiRunning) "正在获取 AI 参考" else "提交本组",
-                    primary = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    fillWidthContent = true,
-                    enabled = !batchMissingAnswerAiRunning,
-                    onClick = {
-                        if (batchDraftAnsweredCount < batchGroupTotal) {
-                            showBatchSubmitConfirm = true
-                        } else {
-                            submitPracticeBatchWithMissingAnswerAi()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActionPillButton(
+                        Icons.Rounded.CheckCircle,
+                        if (batchMissingAnswerAiRunning) "正在获取 AI 参考" else "提交本组",
+                        primary = true,
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .height(50.dp),
+                        fillWidthContent = true,
+                        enabled = !batchMissingAnswerAiRunning,
+                        onClick = {
+                            if (batchDraftAnsweredCount < batchGroupTotal) {
+                                showBatchSubmitConfirm = true
+                            } else {
+                                submitPracticeBatchWithMissingAnswerAi()
+                            }
                         }
-                    }
-                )
+                    )
+                    ActionPillButton(
+                        Icons.Rounded.EditNote,
+                        "问 AI",
+                        primary = false,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .height(50.dp),
+                        fillWidthContent = true,
+                        onClick = { asking = true }
+                    )
+                }
             } else if (!isReciteMode && !isBatchBeforeSubmit && !isSubmitted && !isLandscapeTwoPane) {
-                ActionPillButton(
-                    Icons.AutoMirrored.Rounded.TextSnippet,
-                    "查看解析",
-                    primary = false,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    fillWidthContent = true,
-                    enabled = currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
-                    onClick = { submitCurrentPracticeQuestion() }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ActionPillButton(
+                        Icons.AutoMirrored.Rounded.TextSnippet,
+                        "查看解析",
+                        primary = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        fillWidthContent = true,
+                        enabled = currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.LOADING,
+                        onClick = { submitCurrentPracticeQuestion() }
+                    )
+                    ActionPillButton(
+                        Icons.Rounded.EditNote,
+                        "问 AI",
+                        primary = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        fillWidthContent = true,
+                        onClick = { asking = true }
+                    )
+                }
             }
             if (shouldUseMissingAnswerAi || currentMissingAnswerAiState.status != MissingAnswerAiReferenceStatus.IDLE) {
                 Spacer(Modifier.height(10.dp))
@@ -1725,6 +1761,8 @@ fun PracticeScreen(
                     question.type == QuestionType.SHORT -> "参考答案"
                     else -> "正确答案"
                 }
+                val showAnswerNoticeCard = temporaryAiAnswerText != null ||
+                    question.type !in setOf(QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE)
                 val formattedAnalysis = question.analysis.takeIf { it.isNotBlank() }
                     ?.let { practiceAnalysisForDisplay(it, displayOptions) }
                     ?.let(::formatAnalysisForDisplay)
@@ -1734,8 +1772,10 @@ fun PracticeScreen(
                     landscapeAnswerText = answerText
                     landscapeAnalysisText = formattedAnalysis
                 } else {
-                NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
-                Spacer(Modifier.height(8.dp))
+                if (showAnswerNoticeCard) {
+                    NoticeCard("$answerLabel：\n$answerText", warning = false, renderMath = true)
+                    Spacer(Modifier.height(8.dp))
+                }
                 Text(
                     text = "解析",
                     style = MaterialTheme.typography.titleSmall,
@@ -1760,19 +1800,7 @@ fun PracticeScreen(
                                 runSingleQuestionAiAnalysis()
                             }
                         },
-                        onToggleFollowUp = {
-                            updateSingleQuestionAiSession { state ->
-                                state.copy(
-                                    followUpExpanded = !state.followUpExpanded,
-                                    error = null,
-                                    saveNotice = null
-                                )
-                            }
-                        },
-                        onFollowUpTextChange = { value ->
-                            updateSingleQuestionAiSession { state -> state.copy(followUpText = value, error = null) }
-                        },
-                        onSendFollowUp = sendSingleQuestionAiFollowUp,
+                        onAskAi = { asking = true },
                         onSave = {
                             val aiAnalysis = singleQuestionAiSession.analysis
                             val requiresConfirmation = question.analysis.isNotBlank() ||
@@ -1784,6 +1812,16 @@ fun PracticeScreen(
                                 saveSingleQuestionAiAnalysis()
                             }
                         }
+                    )
+                } else {
+                    Spacer(Modifier.height(12.dp))
+                    ActionPillButton(
+                        icon = Icons.Rounded.EditNote,
+                        text = "问 AI",
+                        primary = false,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        fillWidthContent = true,
+                        onClick = { asking = true }
                     )
                 }
                 }
@@ -1934,6 +1972,8 @@ fun PracticeScreen(
                         subjectiveLabel = if (effectiveResult != null && !effectiveResult.autoScored) {
                             if (!hasLocalReferenceAnswer && question.type != QuestionType.SHORT) "已提交 · 无可靠标准答案" else "已提交作答"
                         } else null,
+                        showAnswerNoticeCard = currentTemporaryAiDisplayAnswer.isNotBlank() ||
+                            question.type !in setOf(QuestionType.SINGLE, QuestionType.MULTIPLE, QuestionType.JUDGE),
                         answerLabel = landscapeAnswerLabel,
                         answerText = landscapeAnswerText,
                         analysisText = landscapeAnalysisText,
@@ -1960,15 +2000,6 @@ fun PracticeScreen(
                                 runSingleQuestionAiAnalysis()
                             }
                         },
-                        onToggleFollowUp = {
-                            updateSingleQuestionAiSession { state ->
-                                state.copy(followUpExpanded = !state.followUpExpanded, error = null, saveNotice = null)
-                            }
-                        },
-                        onFollowUpTextChange = { value ->
-                            updateSingleQuestionAiSession { state -> state.copy(followUpText = value, error = null) }
-                        },
-                        onSendFollowUp = sendSingleQuestionAiFollowUp,
                         onSaveAi = {
                             val aiAnalysis = singleQuestionAiSession.analysis
                             val requiresConfirmation = question.analysis.isNotBlank() ||
@@ -1982,23 +2013,16 @@ fun PracticeScreen(
             }
         }
 
-        if (!isLandscapeTwoPane) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PracticeShortcut("答", "打开答题卡") { showPracticeAnswerSheet = true }
-                    if (!isReciteMode) PracticeShortcut("问", "问 AI") { asking = true }
-                }
-                QuizSessionExitIconButton(
-                    contentDescription = "退出练习",
-                    onClick = { showExitPracticeConfirm = true }
-                )
-            }
+        if (asking) {
+            AskDialog(
+                question = question,
+                submitted = isSubmitted || isBatchSubmitted,
+                bank = noteBank?.id,
+                externalSessionId = QuizRepository.practiceAskChatSessionId,
+                externalTurns = QuizRepository.practiceAskChatTurns,
+                onExternalTurnsChange = { QuizRepository.updatePracticeAskChatTurns(currentSessionKey, it) }
+            ) { asking = false }
         }
-        if (asking) AskDialog(question, isSubmitted || isBatchSubmitted, noteBank?.id) { asking = false }
     }
     }
     if (isLandscapeTwoPane) {
@@ -2035,6 +2059,7 @@ private data class LandscapePracticePanelData(
     val isReciteMode: Boolean,
     val resultCorrect: Boolean?,
     val subjectiveLabel: String?,
+    val showAnswerNoticeCard: Boolean,
     val answerLabel: String,
     val answerText: String,
     val analysisText: String,
@@ -2047,9 +2072,6 @@ private data class LandscapePracticePanelData(
     val aiSession: SingleQuestionAiSessionState,
     val currentBankAnalysis: String,
     val onAnalyze: () -> Unit,
-    val onToggleFollowUp: () -> Unit,
-    val onFollowUpTextChange: (String) -> Unit,
-    val onSendFollowUp: () -> Unit,
     val onSaveAi: () -> Unit
 )
 
@@ -2099,28 +2121,36 @@ private fun PracticeLandscapeRightPane(
                     )
                 }
                 if (panel.showViewAnalysis) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ActionPillButton(
+                            icon = Icons.AutoMirrored.Rounded.TextSnippet,
+                            text = "查看解析",
+                            primary = false,
+                            enabled = panel.viewAnalysisEnabled,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            fillWidthContent = true,
+                            onClick = panel.onViewAnalysis
+                        )
+                        ActionPillButton(
+                            icon = Icons.Rounded.EditNote,
+                            text = "问 AI",
+                            primary = false,
+                            modifier = Modifier.weight(1f).height(42.dp),
+                            fillWidthContent = true,
+                            onClick = panel.onAskAi
+                        )
+                    }
+                } else if (!panel.showResult) {
                     ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.TextSnippet,
-                        text = "查看解析",
+                        icon = Icons.Rounded.EditNote,
+                        text = "问 AI",
                         primary = false,
-                        enabled = panel.viewAnalysisEnabled,
                         modifier = Modifier.fillMaxWidth().height(42.dp),
                         fillWidthContent = true,
-                        onClick = panel.onViewAnalysis
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        PracticeShortcut("答", "打开答题卡", panel.onOpenAnswerSheet)
-                        if (panel.showAskAi) PracticeShortcut("问", "问 AI", panel.onAskAi)
-                    }
-                    QuizSessionExitIconButton(
-                        contentDescription = "退出练习",
-                        onClick = panel.onExit
+                        onClick = panel.onAskAi
                     )
                 }
             }
@@ -2150,8 +2180,10 @@ private fun PracticeLandscapeRightPane(
                     NoticeCard(notice, warning = false)
                     Spacer(Modifier.height(8.dp))
                 }
-                NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
-                Spacer(Modifier.height(8.dp))
+                if (panel.showAnswerNoticeCard) {
+                    NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
+                    Spacer(Modifier.height(8.dp))
+                }
                 Text(
                     text = "解析",
                     style = MaterialTheme.typography.titleSmall,
@@ -2170,10 +2202,18 @@ private fun PracticeLandscapeRightPane(
                         session = panel.aiSession,
                         currentBankAnalysis = panel.currentBankAnalysis,
                         onAnalyze = panel.onAnalyze,
-                        onToggleFollowUp = panel.onToggleFollowUp,
-                        onFollowUpTextChange = panel.onFollowUpTextChange,
-                        onSendFollowUp = panel.onSendFollowUp,
+                        onAskAi = panel.onAskAi,
                         onSave = panel.onSaveAi
+                    )
+                } else {
+                    Spacer(Modifier.height(12.dp))
+                    ActionPillButton(
+                        icon = Icons.Rounded.EditNote,
+                        text = "问 AI",
+                        primary = false,
+                        modifier = Modifier.fillMaxWidth().height(42.dp),
+                        fillWidthContent = true,
+                        onClick = panel.onAskAi
                     )
                 }
             }
@@ -3326,23 +3366,47 @@ private fun SlashQuestionRoundButton(
 @Composable
 private fun CompactPracticeChip(
     text: String,
-    selected: Boolean = false
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    contentDesc: String? = null
 ) {
     Surface(
-        modifier = Modifier.defaultMinSize(minHeight = 32.dp),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 32.dp)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                        .clickable(onClick = onClick)
+                        .semantics { if (contentDesc != null) contentDescription = contentDesc }
+                } else Modifier
+            ),
         shape = RoundedCornerShape(ShirohaRadius.Pill),
         color = if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardMuted,
         border = BorderStroke(ShirohaDimens.Hairline, if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft)
     ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
-            fontWeight = FontWeight.SemiBold,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = text,
+                color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
     }
 }
 
@@ -4414,15 +4478,12 @@ private fun PracticePostSubmitActionRow(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SingleQuestionAiAnalysisPanel(
     session: SingleQuestionAiSessionState,
     currentBankAnalysis: String,
     onAnalyze: () -> Unit,
-    onToggleFollowUp: () -> Unit,
-    onFollowUpTextChange: (String) -> Unit,
-    onSendFollowUp: () -> Unit,
+    onAskAi: () -> Unit,
     onSave: () -> Unit
 ) {
     val analysis = session.analysis
@@ -4434,37 +4495,26 @@ private fun SingleQuestionAiAnalysisPanel(
         ?: false
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        FlowRow(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             ActionPillButton(
                 icon = Icons.Rounded.AutoAwesome,
                 text = if (session.loadingAction == SingleQuestionAiLoadingAction.ANALYZE) "生成中" else "AI补解析",
                 primary = analysis == null,
                 enabled = !isLoading,
-                modifier = Modifier.height(42.dp),
-                fillWidthContent = false,
+                modifier = Modifier.weight(1f).height(44.dp),
+                fillWidthContent = true,
                 onClick = onAnalyze
             )
             ActionPillButton(
                 icon = Icons.Rounded.EditNote,
-                text = if (session.loadingAction == SingleQuestionAiLoadingAction.FOLLOW_UP) "追问中" else "追问",
+                text = "问 AI",
                 primary = false,
-                enabled = analysis != null && !isLoading,
-                modifier = Modifier.height(42.dp),
-                fillWidthContent = false,
-                onClick = onToggleFollowUp
-            )
-            ActionPillButton(
-                icon = Icons.Rounded.CheckCircle,
-                text = if (isSaved) "已保存" else "保存到题库",
-                primary = analysis != null && !isSaved,
-                enabled = analysis?.analysis?.isNotBlank() == true && !isLoading && !isSaved,
-                modifier = Modifier.height(42.dp),
-                fillWidthContent = false,
-                onClick = onSave
+                modifier = Modifier.weight(1f).height(44.dp),
+                fillWidthContent = true,
+                onClick = onAskAi
             )
         }
 
@@ -4480,33 +4530,11 @@ private fun SingleQuestionAiAnalysisPanel(
             NoticeCard(message, warning = false)
         }
         analysis?.let { result ->
-            SingleQuestionAiResultCard(result)
-        }
-        if (session.messages.isNotEmpty()) {
-            SingleQuestionAiConversationCard(session.messages)
-        }
-        if (session.followUpExpanded && analysis != null) {
-            OutlinedTextField(
-                value = session.followUpText,
-                onValueChange = onFollowUpTextChange,
-                label = { Text("继续追问这道题") },
-                placeholder = { Text("例如：为什么C选项不对？") },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 2,
-                maxLines = 5,
-                enabled = !isLoading,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default)
-            )
-            ActionPillButton(
-                icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                text = "发送追问",
-                primary = session.followUpText.isNotBlank(),
-                enabled = session.followUpText.isNotBlank() && !isLoading,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                fillWidthContent = true,
-                onClick = onSendFollowUp
+            SingleQuestionAiResultCard(
+                result = result,
+                isSaved = isSaved,
+                isLoading = isLoading,
+                onSave = onSave
             )
         }
     }
@@ -4557,7 +4585,12 @@ private fun SingleQuestionAiConversationCard(messages: List<SingleQuestionAiChat
 }
 
 @Composable
-private fun SingleQuestionAiResultCard(result: AiSingleQuestionAnalysis) {
+private fun SingleQuestionAiResultCard(
+    result: AiSingleQuestionAnalysis,
+    isSaved: Boolean,
+    isLoading: Boolean,
+    onSave: () -> Unit
+) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
@@ -4617,6 +4650,16 @@ private fun SingleQuestionAiResultCard(result: AiSingleQuestionAnalysis) {
                 text = "保存时只更新本题解析，不会修改题库答案。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            HorizontalDivider(thickness = 1.dp, color = ShirohaColors.LineSoft)
+            ActionPillButton(
+                icon = Icons.Rounded.CheckCircle,
+                text = if (isSaved) "已保存到题库" else "保存到题库",
+                primary = !isSaved,
+                enabled = result.analysis.isNotBlank() && !isLoading && !isSaved,
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                fillWidthContent = true,
+                onClick = onSave
             )
         }
     }
