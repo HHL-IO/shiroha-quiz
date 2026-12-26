@@ -69,7 +69,8 @@ fun BankDetailScreen(
     onOpenReview: () -> Unit,
     onPracticeChapter: (ChapterPracticeScope) -> Unit,
     onOpenBatchAnalysis: () -> Unit,
-    onOpenOrganizer: () -> Unit = {}
+    onOpenOrganizer: () -> Unit = {},
+    onOpenWrongBook: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val bank = if (bankId == null) {
@@ -232,8 +233,10 @@ fun BankDetailScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)
+                horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Xs)
             ) {
+                val bankWrongCount = QuizRepository.wrongBook.count { it.bankId == bank.id }
+                TextButton(onClick = { onOpenWrongBook(bank.id) }) { Text("错题($bankWrongCount)") }
                 TextButton(onClick = { showChapters = true }) { Text("章节管理") }
                 TextButton(onClick = onOpenBatchAnalysis) { Text("批量 AI") }
                 TextButton(onClick = onOpenOrganizer) { Text("AI 整理") }

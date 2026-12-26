@@ -104,18 +104,47 @@ private const val WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX = "bank:"
 fun WrongBookScreen(
     onBack: () -> Unit,
     onGoPractice: () -> Unit,
-    onOpenWeaknessDiagnosis: () -> Unit = {}
+    onOpenWeaknessDiagnosis: (String?) -> Unit = {},
+    initialBankId: String? = null
 ) {
     val context = LocalContext.current
     val banks = QuizRepository.banks.toList()
     val allWrongBook = QuizRepository.wrongBook.toList()
-    val rememberWrongBookState = QuizRepository.rememberWrongBookStateEnabled
-    val initialScopeKey = if (rememberWrongBookState) {
-        QuizRepository.rememberedWrongBookScopeKey
-    } else {
-        WRONG_BOOK_PAGE_SCOPE_ALL
+    val wrongCountByBank = remember(allWrongBook) { allWrongBook.groupingBy { it.bankId }.eachCount() }
+    val unmasteredByBank = remember(allWrongBook) {
+        allWrongBook.filter { it.status != WrongStatus.MASTERED.label }.groupingBy { it.bankId }.eachCount()
     }
-    var selectedScopeKey by rememberSaveable { mutableStateOf(initialScopeKey) }
+    val orderedBanks = remember(banks, wrongCountByBank) {
+        banks.sortedWith(
+            compareByDescending<QuizBank> { wrongCountByBank[it.id] ?: 0 }
+                .thenBy { it.groupName }
+                .thenBy { it.name }
+        )
+    }
+    val distinctGroupCount = remember(banks) {
+        banks.map { it.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME } }.distinct().size
+    }
+    val rememberWrongBookState = QuizRepository.rememberWrongBookStateEnabled
+    val defaultScopeKey = remember(initialBankId, banks, allWrongBook, rememberWrongBookState) {
+        val explicit = initialBankId?.takeIf { id -> banks.any { it.id == id } }
+        val remembered = if (rememberWrongBookState) {
+            QuizRepository.rememberedWrongBookScopeKey
+                .takeIf { it.startsWith(WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX) }
+                ?.removePrefix(WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX)
+                ?.takeIf { id -> banks.any { it.id == id } }
+        } else null
+        val activeWithWrong = QuizRepository.activeBankId
+            ?.takeIf { id -> banks.any { it.id == id } && (wrongCountByBank[id] ?: 0) > 0 }
+        val topBankWithWrong = orderedBanks.firstOrNull { (wrongCountByBank[it.id] ?: 0) > 0 }?.id
+        when {
+            explicit != null -> WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX + explicit
+            remembered != null -> WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX + remembered
+            activeWithWrong != null -> WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX + activeWithWrong
+            topBankWithWrong != null -> WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX + topBankWithWrong
+            else -> WRONG_BOOK_PAGE_SCOPE_ALL
+        }
+    }
+    var selectedScopeKey by rememberSaveable(initialBankId) { mutableStateOf(defaultScopeKey) }
     var showScopeDialog by remember { mutableStateOf(false) }
     var filter by remember {
         mutableStateOf(
@@ -390,50 +419,121 @@ fun WrongBookScreen(
             }
 
             Spacer(Modifier.height(16.dp))
-            Text(
-                text = "错题范围",
-                style = MaterialTheme.typography.labelLarge,
-                color = ShirohaColors.TextSecondary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shirohaNoRippleClickable { showScopeDialog = true },
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(ShirohaRadius.Md),
-                color = ShirohaColors.CardWhite86,
-                border = BorderStroke(1.dp, ShirohaColors.LineStrong)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = "主题库错题",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ShirohaColors.TextSecondary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                if (orderedBanks.size > 6) {
+                    TextButton(onClick = { showScopeDialog = true }) {
+                        Text("全部 (${orderedBanks.size})")
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            val displayedBanks = if (orderedBanks.size <= 6) {
+                orderedBanks
+            } else {
+                val top = orderedBanks.take(5)
+                if (selectedBank != null && top.none { it.id == selectedBank.id }) {
+                    listOf(selectedBank) + top.take(4)
+                } else top
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                displayedBanks.forEach { bank ->
+                    val key = WRONG_BOOK_PAGE_SCOPE_BANK_PREFIX + bank.id
+                    val selected = effectiveScopeKey == key
+                    val totalWrongForBank = wrongCountByBank[bank.id] ?: 0
+                    val unmasteredForBank = unmasteredByBank[bank.id] ?: 0
+                    val groupPrefix = if (distinctGroupCount > 1) {
+                        "${bank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME }} · "
+                    } else ""
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shirohaNoRippleClickable {
+                                selectedScopeKey = key
+                                selectedTypes = QuestionType.entries.toSet()
+                                rememberCurrentWrongBookState()
+                            },
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(ShirohaRadius.Md),
+                        color = if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite86,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bank.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (totalWrongForBank > 0) {
+                                        "${groupPrefix}错题 $totalWrongForBank · 未掌握 $unmasteredForBank"
+                                    } else {
+                                        "${groupPrefix}暂无错题"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Done,
+                                    contentDescription = "已选中",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = scopeLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = selectedBank?.let { bank ->
-                                val groupName = bank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME }
-                                "$groupName · 错题 ${bankWrongBook.size} 条"
-                            } ?: if (inRange) "已筛选 ${bankWrongBook.size} 道错题" else "当前显示全部题库的 ${allWrongBook.size} 道错题",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    StudyChoice(
+                        selected = effectiveScopeKey == WRONG_BOOK_PAGE_SCOPE_ALL,
+                        onClick = {
+                            selectedScopeKey = WRONG_BOOK_PAGE_SCOPE_ALL
+                            selectedTypes = QuestionType.entries.toSet()
+                            rememberCurrentWrongBookState()
+                        }
+                    ) {
+                        Text("全部题库 (${allWrongBook.size})")
                     }
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandMore,
-                        contentDescription = "选择错题范围",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    if (rangeBanks.isNotEmpty() && rangeBanks.size < banks.size) {
+                        StudyChoice(
+                            selected = inRange,
+                            onClick = {
+                                selectedScopeKey = "practice"
+                                selectedTypes = QuestionType.entries.toSet()
+                                rememberCurrentWrongBookState()
+                            }
+                        ) {
+                            Text("练习范围")
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
                 }
             }
 
@@ -452,7 +552,7 @@ fun WrongBookScreen(
             ) {
                 StudyChoice(notesOnly, { notesOnly = !notesOnly }) { Text("仅看有笔记") }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onOpenWeaknessDiagnosis) { Text("AI 薄弱点分析") }
+                TextButton(onClick = { onOpenWeaknessDiagnosis(selectedBank?.id) }) { Text("AI 薄弱点分析") }
             }
             if (bankWrongBook.isEmpty()) {
                 Spacer(Modifier.height(14.dp))

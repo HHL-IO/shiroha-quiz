@@ -52,6 +52,7 @@ import com.yiqiu.shirohaquiz.ui.components.IllustrationHeroCard
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
+import com.yiqiu.shirohaquiz.ui.components.StatusChip
 import com.yiqiu.shirohaquiz.ui.components.shirohaNoRippleClickable
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
@@ -63,7 +64,8 @@ fun BankListScreen(
     onBack: () -> Unit,
     onOpenQuestionSearch: () -> Unit,
     onPracticeBank: (String) -> Unit,
-    onOpenBankDetail: (String) -> Unit
+    onOpenBankDetail: (String) -> Unit,
+    onOpenWrongBook: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var picking by rememberSaveable { mutableStateOf(false) }
@@ -329,8 +331,10 @@ fun BankListScreen(
                             BankCard(
                                 bank = bank,
                                 isPracticeScope = bank.id in checked,
+                                wrongCount = QuizRepository.wrongBook.count { it.bankId == bank.id },
                                 onOpenBankDetail = onOpenBankDetail,
                                 onPractice = { onPracticeBank(bank.id) },
+                                onOpenWrongBook = { onOpenWrongBook(bank.id) },
                                 onEdit = {
                                     editTarget = bank
                                     editNameText = bank.name
@@ -374,8 +378,10 @@ fun BankListScreen(
 private fun BankCard(
     bank: QuizBank,
     isPracticeScope: Boolean,
+    wrongCount: Int,
     onOpenBankDetail: (String) -> Unit,
     onPractice: () -> Unit,
+    onOpenWrongBook: () -> Unit,
     onEdit: () -> Unit,
     onMove: () -> Unit,
     onDelete: () -> Unit
@@ -384,13 +390,24 @@ private fun BankCard(
     Row(
         Modifier.fillMaxWidth().shirohaNoRippleClickable { onOpenBankDetail(bank.id) }
             .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Column(Modifier.weight(1f)) {
             Text(bank.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${bank.questions.size} 题" + if (isPracticeScope) "  ·  已选入练习范围" else "",
+            val detailParts = buildList {
+                add("${bank.questions.size} 题")
+                if (wrongCount > 0) add("错题 $wrongCount")
+                if (isPracticeScope) add("已选入练习范围")
+            }
+            Text(detailParts.joinToString("  ·  "),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isPracticeScope) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (wrongCount > 0) {
+            Box(modifier = Modifier.shirohaNoRippleClickable { onOpenWrongBook() }) {
+                StatusChip("错题 $wrongCount", selected = false)
+            }
         }
         Box {
             androidx.compose.material3.IconButton(onClick = { moreMenuExpanded = true }) {
@@ -398,6 +415,7 @@ private fun BankCard(
             }
             DropdownMenu(expanded = moreMenuExpanded, onDismissRequest = { moreMenuExpanded = false }) {
                 DropdownMenuItem(text = { Text("题库详情") }, onClick = { moreMenuExpanded = false; onOpenBankDetail(bank.id) })
+                DropdownMenuItem(text = { Text("本库错题本" + if (wrongCount > 0) " ($wrongCount)" else "") }, onClick = { moreMenuExpanded = false; onOpenWrongBook() })
                 DropdownMenuItem(text = { Text("单独练习") }, onClick = { moreMenuExpanded = false; onPractice() })
                 DropdownMenuItem(text = { Text("编辑名称") }, onClick = { moreMenuExpanded = false; onEdit() })
                 DropdownMenuItem(text = { Text("移动到分组") }, onClick = { moreMenuExpanded = false; onMove() })

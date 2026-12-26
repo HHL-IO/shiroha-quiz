@@ -209,6 +209,8 @@ fun ShirohaAppShell() {
     var detailRecordId by rememberSaveable { mutableStateOf<String?>(null) }
     var routeBackStack by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var selectedRootTab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    var wrongBookBankId by rememberSaveable { mutableStateOf<String?>(null) }
+    var diagnosisBankId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun currentRouteSnapshot() = AppRouteSnapshot(
         tab = currentTab,
@@ -411,12 +413,16 @@ fun ShirohaAppShell() {
                             analysisPool, { navigateRoot(MainTab.Practice) },
                             { navigateTo(MainTab.WrongBookPreference) },
                             { navigateTo(MainTab.Exam) },
-                            onOpenWeaknessDiagnosis = { navigateTo(MainTab.WeaknessDiagnosis) }
+                            onOpenWeaknessDiagnosis = {
+                                diagnosisBankId = null
+                                navigateTo(MainTab.WeaknessDiagnosis)
+                            }
                         )
                         MainTab.WeaknessDiagnosis -> WeaknessDiagnosisScreen(
                             onBack = { navigateBack() },
                             onGoPractice = { navigateRoot(MainTab.Practice) },
-                            onOpenAiSettings = { navigateTo(MainTab.AiSettings) }
+                            onOpenAiSettings = { navigateTo(MainTab.AiSettings) },
+                            initialBankId = diagnosisBankId
                         )
                         MainTab.Home -> HomeScreen(
                             onGoImport = { navigateRoot(MainTab.Import) },
@@ -426,7 +432,10 @@ fun ShirohaAppShell() {
                             onOpenBankDetail = { bankId ->
                                 navigateTo(MainTab.BankDetail, bankId = bankId)
                             },
-                            onOpenWrongBook = { navigateTo(MainTab.WrongBook) },
+                            onOpenWrongBook = {
+                                wrongBookBankId = null
+                                navigateTo(MainTab.WrongBook)
+                            },
                             onOpenFavorites = { navigateTo(MainTab.Favorites) },
                             onOpenRecords = { navigateTo(MainTab.Records) }
                         )
@@ -481,6 +490,10 @@ fun ShirohaAppShell() {
                             onOpenQuestionSearch = { navigateTo(MainTab.QuestionSearch) },
                             onOpenBankDetail = { bankId ->
                                 navigateTo(MainTab.BankDetail, bankId = bankId)
+                            },
+                            onOpenWrongBook = { bankId ->
+                                wrongBookBankId = bankId
+                                navigateTo(MainTab.WrongBook)
                             }
                         )
                         MainTab.QuestionSearch -> QuestionSearchScreen(
@@ -497,7 +510,11 @@ fun ShirohaAppShell() {
                             onOpenReview = { navigateTo(MainTab.BankReview) },
                             onPracticeChapter = { practiceBank(it.bankId, it.chapterIds) },
                             onOpenBatchAnalysis = { navigateTo(MainTab.BankBatchAnalysis) },
-                            onOpenOrganizer = { navigateTo(MainTab.BankOrganizer) }
+                            onOpenOrganizer = { navigateTo(MainTab.BankOrganizer) },
+                            onOpenWrongBook = { bankId ->
+                                wrongBookBankId = bankId
+                                navigateTo(MainTab.WrongBook)
+                            }
                         )
                         MainTab.BankReview -> BankReviewScreen(
                             bankId = detailBankId,
@@ -516,7 +533,11 @@ fun ShirohaAppShell() {
                         MainTab.WrongBook -> WrongBookScreen(
                             onBack = { navigateBack() },
                             onGoPractice = { navigateRoot(MainTab.Practice) },
-                            onOpenWeaknessDiagnosis = { navigateTo(MainTab.WeaknessDiagnosis) }
+                            onOpenWeaknessDiagnosis = { bankId ->
+                                diagnosisBankId = bankId
+                                navigateTo(MainTab.WeaknessDiagnosis)
+                            },
+                            initialBankId = wrongBookBankId
                         )
                         MainTab.Favorites -> FavoriteScreen(
                             onBack = { navigateBack() },
