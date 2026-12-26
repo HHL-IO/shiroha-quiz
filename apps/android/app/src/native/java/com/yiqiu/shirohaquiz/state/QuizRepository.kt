@@ -3463,6 +3463,81 @@ object QuizRepository {
     /** Throws IllegalArgumentException for unsafe, unsupported or lossy input; has no side effects. */
     fun previewBackupBytes(bytes: ByteArray): BackupContentPreview = readValidatedBackup(bytes).preview
 
+    var onLocalContentMutated: (() -> Unit)? = null
+
+    fun currentContentFingerprint(): String {
+        val current = currentBackupContent()
+        return com.yiqiu.shirohaquiz.sync.merge.QuizDataMerger.contentFingerprint(
+            com.yiqiu.shirohaquiz.sync.merge.MergeableQuizSnapshot(
+                banks = current.banks,
+                wrong = current.wrong,
+                favorites = current.favorites,
+                records = current.records,
+                slashed = current.slashed,
+                activeBankId = current.activeBankId
+            )
+        )
+    }
+
+    /** Call on UI/main thread. Bidirectionally merges incoming backup bytes into local state. */
+    fun mergeFromBackupBytes(bytes: ByteArray): Pair<Boolean, String> {
+        val context = appContext ?: return false to "合并失败：仓库尚未初始化。"
+        val incoming = runCatching { readValidatedBackup(bytes) }
+            .getOrElse { return false to "合并失败：${it.message ?: "数据包损坏"}" }
+        val local = currentBackupContent()
+        val assetDir = File(context.filesDir, "question_assets/lan_sync_${UUID.randomUUID()}")
+        return try {
+            val materialized = materializeBackupContent(incoming, assetDir)
+            val mergeResult = com.yiqiu.shirohaquiz.sync.merge.QuizDataMerger.merge(
+                local = com.yiqiu.shirohaquiz.sync.merge.MergeableQuizSnapshot(
+                    banks = local.banks,
+                    wrong = local.wrong,
+                    favorites = local.favorites,
+                    records = local.records,
+                    slashed = local.slashed,
+                    activeBankId = local.activeBankId
+                ),
+                remote = com.yiqiu.shirohaquiz.sync.merge.MergeableQuizSnapshot(
+                    banks = materialized.banks,
+                    wrong = materialized.wrong,
+                    favorites = materialized.favorites,
+                    records = materialized.records,
+                    slashed = materialized.slashed,
+                    activeBankId = materialized.activeBankId
+                )
+            )
+            if (!mergeResult.changed) {
+                assetDir.deleteRecursively()
+                return false to "两边数据已一致，无需更新。"
+            }
+            val merged = BackupContent(
+                banks = mergeResult.snapshot.banks,
+                wrong = mergeResult.snapshot.wrong,
+                favorites = mergeResult.snapshot.favorites,
+                records = mergeResult.snapshot.records,
+                slashed = mergeResult.snapshot.slashed,
+                activeBankId = mergeResult.snapshot.activeBankId
+            )
+            val safetyDir = File(context.noBackupFilesDir, "cloud_restore_safety")
+            if (safetyDir.isDirectory || safetyDir.mkdirs()) {
+                runCatching {
+                    pruneCloudRestoreSafety(safetyDir, keep = 2)
+                    val safetyFile = File(safetyDir, "lan_merge_${System.currentTimeMillis()}.zip")
+                    writeSyncedFile(safetyFile, exportFullBackupZip())
+                }
+            }
+            val mergedPrefs = contentPreferences(merged)
+            check(writeContentPreferences(context, mergedPrefs)) { "合并结果持久化失败" }
+            Snapshot.withMutableSnapshot {
+                publishBackupContent(merged)
+            }
+            true to mergeResult.stats.toSummary()
+        } catch (failure: Exception) {
+            assetDir.deleteRecursively()
+            false to "合并失败：${failure.message ?: "未知错误"}"
+        }
+    }
+
     /** Call on the repository's owning (UI) thread, with no concurrent content edits. */
     fun replaceContentFromBackupBytes(bytes: ByteArray): String {
         val context = appContext ?: return "恢复失败：原生仓库尚未初始化。"
@@ -6388,6 +6463,7 @@ object QuizRepository {
             .putInt(KEY_AI_TIMEOUT_SECONDS, aiTimeoutSeconds)
             .putInt(KEY_AI_REFACTOR_MAX_CHARS, aiRefactorMaxChars)
             .apply()
+        onLocalContentMutated?.invoke()
     }
 
     private fun banksToJson(banks: List<QuizBank>, assetMapping: MutableMap<String, BackupAsset>? = null): String {

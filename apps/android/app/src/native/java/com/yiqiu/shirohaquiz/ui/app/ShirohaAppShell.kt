@@ -55,6 +55,8 @@ import com.yiqiu.shirohaquiz.state.ChapterPracticeScope
 import com.yiqiu.shirohaquiz.ui.screens.BankBatchAnalysisScreen
 import com.yiqiu.shirohaquiz.ui.screens.BankOrganizerScreen
 import com.yiqiu.shirohaquiz.ui.screens.WeaknessDiagnosisScreen
+import com.yiqiu.shirohaquiz.ui.screens.LanSyncScreen
+import com.yiqiu.shirohaquiz.ui.components.LanSyncCapsule
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,6 +133,7 @@ private enum class MainTab(
     DocumentRecognition("文档识别", Icons.Rounded.ImportExport, showInBottomBar = false),
     DataManagement("数据管理", Icons.Rounded.Settings, showInBottomBar = false),
     CloudBackup("云端备份", Icons.Rounded.ImportExport, showInBottomBar = false),
+    LanSync("局域网同步", Icons.Rounded.ImportExport, showInBottomBar = false),
     StandardFormat("标准格式", Icons.Rounded.ImportExport, showInBottomBar = false),
     About("关于", Icons.Rounded.Settings, showInBottomBar = false)
 }
@@ -155,7 +158,8 @@ private fun MainTab.fallbackBackTarget(): MainTab? = when (this) {
     MainTab.WeaknessDiagnosis -> MainTab.Insights
     MainTab.RecordDetail -> MainTab.Records
     MainTab.PracticeQuickEdit -> MainTab.Practice
-    MainTab.CloudBackup -> MainTab.DataManagement
+    MainTab.CloudBackup,
+    MainTab.LanSync -> MainTab.DataManagement
     MainTab.AppearancePreference,
     MainTab.PracticePreference,
     MainTab.WrongBookPreference,
@@ -305,6 +309,9 @@ fun ShirohaAppShell() {
                         WebDavTaskCapsule(visible = currentTab != MainTab.CloudBackup,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             onOpen = { navigateTo(MainTab.CloudBackup) })
+                        LanSyncCapsule(visible = currentTab != MainTab.LanSync,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            onOpen = { navigateTo(MainTab.LanSync) })
                         BottomAppBar(
                             modifier = Modifier.testTag("root_bottom_bar"),
                             containerColor = ShirohaColors.BottomBar,
@@ -540,9 +547,11 @@ fun ShirohaAppShell() {
                         )
                         MainTab.DataManagement -> DataManagementScreen(
                             onBack = { navigateBack() },
-                            onOpenCloudBackup = { navigateTo(MainTab.CloudBackup) }
+                            onOpenCloudBackup = { navigateTo(MainTab.CloudBackup) },
+                            onOpenLanSync = { navigateTo(MainTab.LanSync) }
                         )
                         MainTab.CloudBackup -> WebDavBackupScreen(onBack = { navigateBack() })
+                        MainTab.LanSync -> LanSyncScreen(onBack = { navigateBack() })
                         MainTab.StandardFormat -> StandardImportFormatScreen(
                             onBack = { navigateBack() }
                         )
@@ -561,6 +570,8 @@ fun ShirohaAppShell() {
                         }
                         WebDavTaskCapsule(visible = currentTab != MainTab.CloudBackup,
                             onOpen = { navigateTo(MainTab.CloudBackup) })
+                        LanSyncCapsule(visible = currentTab != MainTab.LanSync,
+                            onOpen = { navigateTo(MainTab.LanSync) })
                     }
             }
         }

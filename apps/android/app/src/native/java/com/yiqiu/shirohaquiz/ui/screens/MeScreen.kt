@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.LightMode
@@ -212,7 +213,8 @@ fun MeScreen(
 @Composable
 fun DataManagementScreen(
     onBack: () -> Unit,
-    onOpenCloudBackup: () -> Unit
+    onOpenCloudBackup: () -> Unit,
+    onOpenLanSync: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var statusText by remember { mutableStateOf<String?>(null) }
@@ -322,6 +324,8 @@ fun DataManagementScreen(
         }
         GlassCard {
             FeaturePlanStrip(icon = Icons.Rounded.CloudUpload, title = "云端备份", desc = "WebDAV 备份与恢复。", onClick = onOpenCloudBackup)
+            Spacer(Modifier.height(10.dp))
+            FeaturePlanStrip(icon = Icons.Rounded.Sync, title = "局域网同步", desc = "无服务器 · 配对一次后同网段自动同步。", onClick = onOpenLanSync)
         }
         BackToSettingsButton(onBack = onBack)
     }

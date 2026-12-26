@@ -63,6 +63,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         QuizRepository.init(applicationContext)
         DocumentRecognitionManager.init(applicationContext)
+        val lanSync = com.yiqiu.shirohaquiz.sync.lan.LanSyncManager.getInstance(applicationContext)
+        QuizRepository.onLocalContentMutated = { lanSync.onLocalContentChanged() }
         com.yiqiu.shirohaquiz.sync.webdav.WebDavAutoBackup.schedule(applicationContext)
         LauncherIconSwitcher.applyShirohaMode(applicationContext, QuizRepository.shirohaModeEnabled)
         applyStatusBarTheme(QuizRepository.darkThemeEnabled)
@@ -77,6 +79,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        com.yiqiu.shirohaquiz.sync.lan.LanSyncManager.getInstance(applicationContext).onAppStart()
+    }
+
+    override fun onStop() {
+        com.yiqiu.shirohaquiz.sync.lan.LanSyncManager.getInstance(applicationContext).onAppStop()
+        super.onStop()
     }
 
     override fun onDestroy() {
