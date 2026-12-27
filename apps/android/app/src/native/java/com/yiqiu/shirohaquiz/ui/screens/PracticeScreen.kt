@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -126,6 +127,7 @@ import com.yiqiu.shirohaquiz.state.QuestionCheckResult
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
+import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.QuestionInkToolbar
 import com.yiqiu.shirohaquiz.ui.components.rememberQuestionInkController
@@ -430,6 +432,8 @@ fun PracticeScreen(
     val screenScrollState = rememberScrollState()
     var practiceViewportHeight by remember { mutableIntStateOf(0) }
     var practiceHeaderHeight by remember { mutableIntStateOf(0) }
+    var portraitBlockHeightPx by remember { mutableIntStateOf(0) }
+    var portraitBottomBarHeightPx by remember { mutableIntStateOf(0) }
     val practiceCardBudget = with(LocalDensity.current) {
         practiceViewportHeight - practiceHeaderHeight -
             ShirohaSpacing.Sm.roundToPx() - ShirohaSpacing.Lg.roundToPx() - ShirohaDimens.PageBottomPadding.roundToPx()
@@ -472,15 +476,17 @@ fun PracticeScreen(
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().onSizeChanged { practiceHeaderHeight = it.height },
-            verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
+            verticalArrangement = Arrangement.spacedBy(if (isLandscapeTwoPane) ShirohaSpacing.Xs else ShirohaSpacing.Lg)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
-                Text(
-                    text = "Practice",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.labelLarge
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(if (isLandscapeTwoPane) 0.dp else ShirohaSpacing.Sm)) {
+                if (!isLandscapeTwoPane) {
+                    Text(
+                        text = "Practice",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -489,7 +495,7 @@ fun PracticeScreen(
                     Text(
                         text = "练习模式",
                         modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.displaySmall,
+                        style = if (isLandscapeTwoPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1296,7 +1302,28 @@ fun PracticeScreen(
             Modifier
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)) {
+        val balancedTopGapPx = if (!isLandscapeTwoPane) {
+            val density = LocalDensity.current
+            val reservedSpacingPx = with(density) { (ShirohaSpacing.Sm + ShirohaSpacing.Lg * 2 + 12.dp).roundToPx() }
+            val availableMiddlePx = practiceViewportHeight - practiceHeaderHeight - reservedSpacingPx - portraitBottomBarHeightPx
+            portraitBalancedTopGapPx(availableMiddlePx, portraitBlockHeightPx)
+        } else 0
+        val targetTopGapDp = with(LocalDensity.current) { balancedTopGapPx.toDp() }
+        val animatedTopGapDp by animateDpAsState(
+            targetValue = targetTopGapDp,
+            animationSpec = tween(durationMillis = 220),
+            label = "portraitBalancedTopGap"
+        )
+        if (!isLandscapeTwoPane && animatedTopGapDp > 0.dp) {
+            Spacer(Modifier.height(animatedTopGapDp))
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .onSizeChanged { if (!isLandscapeTwoPane) portraitBlockHeightPx = it.height },
+            verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
+        ) {
             if (isPracticeProgressExpanded) {
                 PracticeProgressCard(
                     total = if (isBatchPractice) batchGroupTotal else practiceQuestions.size,
@@ -1355,17 +1382,6 @@ fun PracticeScreen(
                         }
                     } else null
                 )
-            }
-
-            val portraitBreathingGapDp = portraitOptionBreathingGapDp(
-                screenWidthDp = configuration.screenWidthDp,
-                isLandscapeTwoPane = isLandscapeTwoPane,
-                inkVisible = showInkOnDevice,
-                budgetPx = practiceCardBudget,
-                density = LocalDensity.current.density
-            )
-            if (portraitBreathingGapDp > 0f) {
-                Spacer(Modifier.height(portraitBreathingGapDp.dp))
             }
 
             QuestionInkToolbar(questionInk, showForDevice = showInkOnDevice)
@@ -1463,7 +1479,7 @@ fun PracticeScreen(
                     else if (isBatchBeforeSubmit && QuizRepository.practiceBatchAutoNextEnabled)
                         scheduleBatchAutoNextAfterSelect(currentSessionKey, QuizRepository.practiceIndex)
                 }
-            } else MathText(
+            } else CodeRichText(
                 text = question.question,
                 modifier = (if (QuizRepository.screenReaderAssistEnabled) {
                     Modifier.semantics {
@@ -1939,7 +1955,7 @@ fun PracticeScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(4.dp))
-                MathText(
+                CodeRichText(
                     text = formattedAnalysis,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2206,12 +2222,17 @@ fun PracticeScreen(
                     .align(Alignment.TopEnd)
                     .width(rightPaneWidth)
                     .fillMaxHeight()
-                    .padding(end = ShirohaSpacing.Lg)
+                    .padding(end = ShirohaSpacing.Lg, top = ShirohaSpacing.Sm)
             )
         }
     } else {
         stickyPracticeBar?.let { bar ->
-            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { portraitBottomBarHeightPx = it.height }
+            ) {
                 PracticeStickyBottomBar(bar)
             }
         }
@@ -2257,153 +2278,205 @@ private fun PracticeLandscapeRightPane(
     panel: LandscapePracticePanelData,
     modifier: Modifier = Modifier
 ) {
+    val analysisScrollState = rememberScrollState()
+    LaunchedEffect(panel.showResult, panel.resultCorrect, panel.answerText) {
+        analysisScrollState.scrollTo(0)
+    }
+
     Column(
-        modifier = modifier
-            .verticalScroll(rememberScrollState())
-            .padding(top = ShirohaSpacing.Sm, bottom = ShirohaDimens.PageBottomPadding),
-        verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        GlassCard(contentPadding = ShirohaSpacing.Lg) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ActionPillButton(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = panel.bar.middleLabel,
-                    primary = panel.bar.middlePrimary,
-                    enabled = panel.bar.middleEnabled,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    fillWidthContent = true,
-                    onClick = panel.bar.onMiddle
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                        text = "上一题",
-                        primary = false,
-                        enabled = panel.bar.canPrevious,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        fillWidthContent = true,
-                        onClick = panel.bar.onPrevious
-                    )
-                    ActionPillButton(
-                        icon = Icons.AutoMirrored.Rounded.ArrowForward,
-                        text = panel.bar.nextLabel,
-                        primary = false,
-                        enabled = panel.bar.canNext,
-                        modifier = Modifier.weight(1f).height(44.dp),
-                        fillWidthContent = true,
-                        onClick = panel.bar.onNext
-                    )
-                }
-                if (panel.showViewAnalysis) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ActionPillButton(
-                            icon = Icons.AutoMirrored.Rounded.TextSnippet,
-                            text = "查看解析",
-                            primary = false,
-                            enabled = panel.viewAnalysisEnabled,
-                            modifier = Modifier.weight(1f).height(42.dp),
-                            fillWidthContent = true,
-                            onClick = panel.onViewAnalysis
+        // 上部主区域：解析结果卡片（图3那一整块），高度占满剩余空间并内部独立滚动
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(analysisScrollState),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (panel.showResult) {
+                GlassCard(contentPadding = ShirohaSpacing.Lg, animated = false) {
+                    if (!panel.isReciteMode) {
+                        panel.resultCorrect?.let { correct ->
+                            AnswerResultCapsule(correct = correct)
+                            Spacer(Modifier.height(8.dp))
+                        } ?: panel.subjectiveLabel?.let { label ->
+                            SubjectiveSubmittedCapsule(label = label)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                    }
+                    if (panel.showFlashcardRating) {
+                        FlashcardRatingRow(onRate = panel.onRateFlashcard)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    if (panel.canUndo || panel.canRemoveFromWrongBook || panel.canGenerateVariants) {
+                        PracticePostSubmitActionRow(
+                            canUndo = panel.canUndo,
+                            onUndo = panel.onUndo,
+                            canRemoveFromWrongBook = panel.canRemoveFromWrongBook,
+                            onRemoveFromWrongBook = panel.onRemoveFromWrongBook,
+                            canGenerateVariants = panel.canGenerateVariants,
+                            onGenerateVariants = panel.onGenerateVariants
                         )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    panel.postSubmitNotice?.let { notice ->
+                        NoticeCard(notice, warning = false)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (panel.showAnswerNoticeCard) {
+                        NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        text = "解析",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    CodeRichText(
+                        text = panel.analysisText,
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (panel.canShowAiPanel) {
+                        Spacer(Modifier.height(14.dp))
+                        SingleQuestionAiAnalysisPanel(
+                            session = panel.aiSession,
+                            currentBankAnalysis = panel.currentBankAnalysis,
+                            onAnalyze = panel.onAnalyze,
+                            onAskAi = panel.onAskAi,
+                            onSave = panel.onSaveAi
+                        )
+                    } else {
+                        Spacer(Modifier.height(12.dp))
                         ActionPillButton(
                             icon = Icons.Rounded.EditNote,
                             text = "问 AI",
                             primary = false,
-                            modifier = Modifier.weight(1f).height(42.dp),
+                            modifier = Modifier.fillMaxWidth().height(42.dp),
                             fillWidthContent = true,
                             onClick = panel.onAskAi
                         )
                     }
-                } else if (!panel.showResult) {
-                    ActionPillButton(
-                        icon = Icons.Rounded.EditNote,
-                        text = "问 AI",
-                        primary = false,
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
-                        fillWidthContent = true,
-                        onClick = panel.onAskAi
-                    )
+                }
+            } else {
+                GlassCard(contentPadding = ShirohaSpacing.Lg, animated = false) {
+                    NoticeCard("选择答案后点击下方「提交答案」，答案、解析与 AI 辅导将直接显示在此处。", warning = false)
                 }
             }
         }
 
-        if (panel.showResult) {
-            GlassCard(contentPadding = ShirohaSpacing.Lg) {
-                if (!panel.isReciteMode) {
-                    panel.resultCorrect?.let { correct ->
-                        AnswerResultCapsule(correct = correct)
-                        Spacer(Modifier.height(8.dp))
-                    } ?: panel.subjectiveLabel?.let { label ->
-                        SubjectiveSubmittedCapsule(label = label)
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
-                if (panel.showFlashcardRating) {
-                    FlashcardRatingRow(onRate = panel.onRateFlashcard)
-                    Spacer(Modifier.height(10.dp))
-                }
-                if (panel.canUndo || panel.canRemoveFromWrongBook || panel.canGenerateVariants) {
-                    PracticePostSubmitActionRow(
-                        canUndo = panel.canUndo,
-                        onUndo = panel.onUndo,
-                        canRemoveFromWrongBook = panel.canRemoveFromWrongBook,
-                        onRemoveFromWrongBook = panel.onRemoveFromWrongBook,
-                        canGenerateVariants = panel.canGenerateVariants,
-                        onGenerateVariants = panel.onGenerateVariants
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                panel.postSubmitNotice?.let { notice ->
-                    NoticeCard(notice, warning = false)
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (panel.showAnswerNoticeCard) {
-                    NoticeCard("${panel.answerLabel}：\n${panel.answerText}", warning = false, renderMath = true)
-                    Spacer(Modifier.height(8.dp))
-                }
-                Text(
-                    text = "解析",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.SemiBold
+        // 底部固定操作区：上面一层叠 [查看解析] [问 AI]，最底部一行放 [上一题] [提交答案] [下一题]
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = ShirohaDimens.PageBottomPadding),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CompactLandscapeActionButton(
+                    icon = Icons.AutoMirrored.Rounded.TextSnippet,
+                    text = "查看解析",
+                    enabled = panel.showViewAnalysis && panel.viewAnalysisEnabled,
+                    modifier = Modifier.weight(1f).height(34.dp),
+                    onClick = panel.onViewAnalysis
                 )
-                Spacer(Modifier.height(4.dp))
-                MathText(
-                    text = panel.analysisText,
-                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                CompactLandscapeActionButton(
+                    icon = Icons.Rounded.EditNote,
+                    text = "问 AI",
+                    enabled = panel.showAskAi,
+                    modifier = Modifier.weight(1f).height(34.dp),
+                    onClick = panel.onAskAi
                 )
-                if (panel.canShowAiPanel) {
-                    Spacer(Modifier.height(14.dp))
-                    SingleQuestionAiAnalysisPanel(
-                        session = panel.aiSession,
-                        currentBankAnalysis = panel.currentBankAnalysis,
-                        onAnalyze = panel.onAnalyze,
-                        onAskAi = panel.onAskAi,
-                        onSave = panel.onSaveAi
-                    )
-                } else {
-                    Spacer(Modifier.height(12.dp))
-                    ActionPillButton(
-                        icon = Icons.Rounded.EditNote,
-                        text = "问 AI",
-                        primary = false,
-                        modifier = Modifier.fillMaxWidth().height(42.dp),
-                        fillWidthContent = true,
-                        onClick = panel.onAskAi
-                    )
-                }
             }
-        } else {
-            GlassCard(contentPadding = ShirohaSpacing.Lg) {
-                NoticeCard("选择答案后点击上方提交，答案、解析与 AI 辅导将直接显示在此栏。", warning = false)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CompactLandscapeActionButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    text = "上一题",
+                    enabled = panel.bar.canPrevious,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    onClick = panel.bar.onPrevious
+                )
+                CompactLandscapeActionButton(
+                    icon = Icons.Rounded.CheckCircle,
+                    text = panel.bar.middleLabel,
+                    primary = panel.bar.middlePrimary,
+                    enabled = panel.bar.middleEnabled,
+                    modifier = Modifier.weight(1.35f).height(36.dp),
+                    onClick = panel.bar.onMiddle
+                )
+                CompactLandscapeActionButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                    text = panel.bar.nextLabel,
+                    enabled = panel.bar.canNext,
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    onClick = panel.bar.onNext
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactLandscapeActionButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    text: String,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(ShirohaRadius.Pill)
+    Surface(
+        modifier = modifier
+            .clip(shape)
+            .alpha(if (enabled) 1f else ShirohaDimens.DisabledAlpha)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                onClick = onClick
+            ),
+        shape = shape,
+        color = if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.CardWhite86,
+        border = BorderStroke(
+            ShirohaDimens.Hairline,
+            if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.LineStrong
+        ),
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+                tint = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.primary
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = text,
+                color = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -4799,7 +4872,7 @@ private fun SingleQuestionAiConversationCard(messages: List<SingleQuestionAiChat
                         shape = RoundedCornerShape(14.dp),
                         color = if (message.isUser) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite78
                     ) {
-                        MathText(
+                        CodeRichText(
                             text = formatAnalysisForDisplay(message.content),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),

@@ -36,6 +36,7 @@ import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.state.StudyQuestionResult
 import com.yiqiu.shirohaquiz.state.StudyRecord
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
+import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
@@ -252,7 +253,7 @@ private fun QuestionResultCard(
             )
         }
         Spacer(Modifier.height(10.dp))
-        MathText(
+        CodeRichText(
             text = question.question,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold

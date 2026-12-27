@@ -485,8 +485,9 @@ fun QuizOptionCard(
                 )
             )
             Spacer(Modifier.width(8.dp))
-            MathText(
+            CodeRichText(
                 text = text,
+                inOption = true,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = optionFontSize,
@@ -518,7 +519,7 @@ fun QuizOptionCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = ShirohaDimens.OptionCardHorizontalPadding, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = if (text.contains('\n') || text.contains('{')) Alignment.Top else Alignment.CenterVertically
         ) {
             Surface(
                 shape = CircleShape,
@@ -534,8 +535,9 @@ fun QuizOptionCard(
                 }
             }
             Spacer(Modifier.width(ShirohaDimens.OptionLabelTextGap))
-            MathText(
+            CodeRichText(
                 text = text,
+                inOption = true,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = optionFontSize, lineHeight = optionLineHeight),
                 fontWeight = if (selected || resultStyle != QuizOptionResultStyle.Neutral) FontWeight.SemiBold else FontWeight.Normal,

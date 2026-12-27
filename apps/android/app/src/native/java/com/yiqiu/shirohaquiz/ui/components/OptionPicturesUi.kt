@@ -103,6 +103,9 @@ internal fun <T> ChoiceLayout(items: List<T>, text: (T) -> String, content: @Com
             !OptionPictures.has(raw) &&
             !raw.contains("$$") &&
             !raw.contains("\n") &&
+            !raw.contains('{') &&
+            !raw.contains('}') &&
+            !raw.contains(';') &&
             raw.length <= 18
     }
     if (!allPureImages && !allShortPlainText) {

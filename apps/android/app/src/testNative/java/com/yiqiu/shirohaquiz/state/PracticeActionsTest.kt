@@ -160,4 +160,17 @@ class PracticeActionsTest {
         assertTrue(com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
             screenWidthDp = 668, isLandscapeTwoPane = false, inkVisible = false, budgetPx = 560, density = 2.8125f) < 25f)
     }
+
+    @Test
+    fun portraitBalancedTopGap_centersShortContentAndCollapsesForTallContent() {
+        fun gap(avail: Int, content: Int) = com.yiqiu.shirohaquiz.ui.screens.portraitBalancedTopGapPx(avail, content)
+        // Short content: takes half of remaining space so content centers vertically
+        assertEquals(500, gap(2000, 1000))
+        // Equal or tall content: 0 top gap so card hugs header and expands downward
+        assertEquals(0, gap(2000, 2000))
+        assertEquals(0, gap(2000, 2600))
+        // Unmeasured state: 0 top gap
+        assertEquals(0, gap(0, 1000))
+        assertEquals(0, gap(2000, 0))
+    }
 }

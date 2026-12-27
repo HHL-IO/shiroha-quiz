@@ -562,6 +562,13 @@ fun AppearancePreferenceScreen(
                 checked = QuizRepository.phoneInkAnnotationsEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
             )
+            Spacer(Modifier.height(12.dp))
+            PreferenceSwitchRow(
+                title = "代码块智能排版",
+                desc = "自动识别题干、选项、解析与问 AI 中的代码，按缩进、等宽字体与语法高亮分块显示，支持 ```java 围栏；不改动题库原文。",
+                checked = QuizRepository.codeBlockAutoFormatEnabled,
+                onCheckedChange = { enabled -> QuizRepository.setCodeBlockAutoFormatEnabled(context, enabled) }
+            )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = "图标切换可能因桌面缓存延迟生效。",

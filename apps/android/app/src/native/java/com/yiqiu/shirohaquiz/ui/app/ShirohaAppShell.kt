@@ -634,7 +634,7 @@ private fun ShirohaSideNavigation(
             .fillMaxHeight(),
         containerColor = ShirohaColors.BottomBar
     ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.weight(1f))
         MainTab.entries.filter { it.showInBottomBar }.forEach { tab ->
             val selected = selectedTab == tab
             var tapCount by remember(tab) { mutableIntStateOf(0) }
@@ -671,6 +671,7 @@ private fun ShirohaSideNavigation(
                 )
             )
         }
+        Spacer(modifier = Modifier.weight(1f))
     }
 }
 
