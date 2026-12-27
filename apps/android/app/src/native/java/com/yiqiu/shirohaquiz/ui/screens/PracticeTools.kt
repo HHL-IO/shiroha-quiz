@@ -220,14 +220,3 @@ internal fun portraitOptionBreathingGapDp(
     val budgetDp = budgetPx / density
     return (budgetDp * 0.12f).coerceIn(0f, 120f)
 }
-
-/**
- * 竖屏题卡组的动态居中平衡上方留白（px）：
- * - 内容短于可用高度（题卡所在标题下方到提交栏上方区域）时，取剩余高度的一半作为上方留白，
- *   让卡片组在标题与底部栏之间居中，上下留白对称、焦点落在屏幕中段。
- * - 内容长（代码多行或展开解析）高于可用高度时返回 0，卡片紧贴标题向下展开，不产生顶部冗余空白。
- */
-internal fun portraitBalancedTopGapPx(availableHeightPx: Int, contentHeightPx: Int): Int {
-    if (availableHeightPx <= 0 || contentHeightPx <= 0) return 0
-    return ((availableHeightPx - contentHeightPx) / 2).coerceAtLeast(0)
-}

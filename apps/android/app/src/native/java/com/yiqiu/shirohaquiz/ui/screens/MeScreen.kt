@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,6 +89,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun MeScreen(
@@ -602,6 +606,8 @@ fun AppearancePreferenceScreen(
                 currentMode = QuizRepository.optionFontSizeMode,
                 onSelect = { mode -> QuizRepository.setOptionFontSizeMode(context, mode) }
             )
+            Spacer(Modifier.height(16.dp))
+            CodeFontSizeSliderRow()
             Spacer(Modifier.height(14.dp))
             PreferenceSwitchRow(
                 title = "紧凑选项模式",
@@ -655,6 +661,123 @@ private fun ReadingSizeChoiceRow(
                 onClick = { onSelect(mode) }
             )
         }
+    }
+}
+
+@Composable
+private fun CodeFontSizeSliderRow() {
+    val context = LocalContext.current
+    val levels = QuizRepository.CODE_FONT_SIZE_LEVELS
+    val labels = listOf("小", "偏小", "标准", "偏大", "特大")
+    val selectedIndex = QuizRepository.codeFontSizeLevel.coerceIn(0, levels.lastIndex)
+    val currentSp = levels[selectedIndex]
+    val isDark = ShirohaColors.isDarkMode
+
+    Text(
+        text = "代码字体大小",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "调整题干、选项与解析中代码的等宽字号（当前：${labels[selectedIndex]} · ${currentSp}sp）。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(10.dp))
+
+    // 实时预览放在滑块正上方
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = if (isDark) Color(0xFF2B2B2B) else Color(0xFFF4F6FA),
+        border = BorderStroke(1.dp, if (isDark) Color(0xFF3C3F41) else Color(0xFFDEE4F0))
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(
+                text = "预览 · ${labels[selectedIndex]} ${currentSp}sp",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(4.dp))
+            val sampleCode = "public int sum(int a, int b) {\n    int result = a + b; // 注释\n    return result;\n}"
+            val baseColor = com.yiqiu.shirohaquiz.ui.components.defaultCodeTextColor(isDark)
+            val highlighted = remember(sampleCode, isDark) {
+                com.yiqiu.shirohaquiz.ui.components.highlightJavaCode(sampleCode, baseColor, isDark)
+            }
+            Text(
+                text = highlighted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = currentSp.sp,
+                lineHeight = (currentSp * 1.45f).sp,
+                color = baseColor
+            )
+        }
+    }
+
+    Slider(
+        value = selectedIndex.toFloat(),
+        onValueChange = { raw ->
+            val idx = raw.roundToInt().coerceIn(0, levels.lastIndex)
+            if (idx != QuizRepository.codeFontSizeLevel) {
+                QuizRepository.setCodeFontSizeLevel(context, idx)
+            }
+        },
+        valueRange = 0f..levels.lastIndex.toFloat(),
+        steps = levels.lastIndex - 1,
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        labels.forEachIndexed { index, label ->
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (index == selectedIndex) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (index == selectedIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SwipeDragFeedbackChoiceRow() {
+    val context = LocalContext.current
+    val feedback = QuizRepository.swipeDragFeedbackEnabled
+    Text(
+        text = "滑动手势反馈",
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "切题瞬间立即归零到正位，均无新题滑入回弹；选「零位移」则拖动时卡片完全不动。",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ActionPillButton(
+            icon = Icons.Rounded.Tune,
+            text = "轻跟手",
+            primary = feedback,
+            modifier = Modifier.weight(1f).height(40.dp),
+            fillWidthContent = true,
+            onClick = { QuizRepository.setSwipeDragFeedbackEnabled(context, true) }
+        )
+        ActionPillButton(
+            icon = Icons.Rounded.Tune,
+            text = "零位移",
+            primary = !feedback,
+            modifier = Modifier.weight(1f).height(40.dp),
+            fillWidthContent = true,
+            onClick = { QuizRepository.setSwipeDragFeedbackEnabled(context, false) }
+        )
     }
 }
 
@@ -892,6 +1015,8 @@ fun PracticePreferenceScreen(
                 checked = QuizRepository.phoneInkAnnotationsEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
             )
+            Spacer(Modifier.height(12.dp))
+            SwipeDragFeedbackChoiceRow()
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
                 title = "斩题功能",

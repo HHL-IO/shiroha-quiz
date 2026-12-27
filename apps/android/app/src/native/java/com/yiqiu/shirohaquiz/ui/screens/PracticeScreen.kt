@@ -7,7 +7,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
@@ -432,8 +432,6 @@ fun PracticeScreen(
     val screenScrollState = rememberScrollState()
     var practiceViewportHeight by remember { mutableIntStateOf(0) }
     var practiceHeaderHeight by remember { mutableIntStateOf(0) }
-    var portraitBlockHeightPx by remember { mutableIntStateOf(0) }
-    var portraitBottomBarHeightPx by remember { mutableIntStateOf(0) }
     val practiceCardBudget = with(LocalDensity.current) {
         practiceViewportHeight - practiceHeaderHeight -
             ShirohaSpacing.Sm.roundToPx() - ShirohaSpacing.Lg.roundToPx() - ShirohaDimens.PageBottomPadding.roundToPx()
@@ -1107,6 +1105,10 @@ fun PracticeScreen(
         val shouldRevealRecite = !isReciteMode || !QuizRepository.reciteFlashcardMaskEnabled || flashcardRevealed
         LaunchedEffect(currentSessionKey) {
             QuizRepository.ensurePracticeAskChatFor(currentSessionKey)
+            // 切题后立刻无动画回到顶部，避免沿用上一题（尤其长代码题）的滚动位置导致视野突兀跳动
+            if (isPracticeRunning && screenScrollState.value > 0) {
+                screenScrollState.scrollTo(0)
+            }
         }
         var showSingleQuestionAiReanalyzeConfirm by remember(currentSessionKey) { mutableStateOf(false) }
         var showSingleQuestionAiSaveConfirm by remember(currentSessionKey) { mutableStateOf(false) }
@@ -1302,26 +1304,23 @@ fun PracticeScreen(
             Modifier
         }
 
-        val balancedTopGapPx = if (!isLandscapeTwoPane) {
+        // 纯布局居中（无测量状态、无动画）：短内容在标题与底部提交栏之间居中，长内容高度超过最小高度时自然贴顶向下展开
+        val portraitMiddleMinHeightDp = run {
             val density = LocalDensity.current
-            val reservedSpacingPx = with(density) { (ShirohaSpacing.Sm + ShirohaSpacing.Lg * 2 + 12.dp).roundToPx() }
-            val availableMiddlePx = practiceViewportHeight - practiceHeaderHeight - reservedSpacingPx - portraitBottomBarHeightPx
-            portraitBalancedTopGapPx(availableMiddlePx, portraitBlockHeightPx)
-        } else 0
-        val targetTopGapDp = with(LocalDensity.current) { balancedTopGapPx.toDp() }
-        val animatedTopGapDp by animateDpAsState(
-            targetValue = targetTopGapDp,
-            animationSpec = tween(durationMillis = 220),
-            label = "portraitBalancedTopGap"
-        )
-        if (!isLandscapeTwoPane && animatedTopGapDp > 0.dp) {
-            Spacer(Modifier.height(animatedTopGapDp))
+            val reservedPx = with(density) {
+                ShirohaSpacing.Sm.roundToPx() + ShirohaSpacing.Lg.roundToPx() +
+                    (if (showPortraitStickyBar) 88.dp else ShirohaDimens.PageBottomPadding).roundToPx() + 8.dp.roundToPx()
+            }
+            with(density) { (practiceViewportHeight - practiceHeaderHeight - reservedPx).coerceAtLeast(0).toDp() }
         }
-
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .onSizeChanged { if (!isLandscapeTwoPane) portraitBlockHeightPx = it.height },
+                .heightIn(min = if (isLandscapeTwoPane) 0.dp else portraitMiddleMinHeightDp),
+            contentAlignment = Alignment.Center
+        ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
         ) {
             if (isPracticeProgressExpanded) {
@@ -2192,6 +2191,7 @@ fun PracticeScreen(
                 }
             }
         }
+        }
 
         if (asking) {
             AskDialog(
@@ -2227,12 +2227,7 @@ fun PracticeScreen(
         }
     } else {
         stickyPracticeBar?.let { bar ->
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .onSizeChanged { portraitBottomBarHeightPx = it.height }
-            ) {
+            Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                 PracticeStickyBottomBar(bar)
             }
         }
@@ -4107,45 +4102,63 @@ private fun Modifier.questionSwipeNavigation(
     onSwipeRight: () -> Unit
 ): Modifier {
     val thresholdPx = with(LocalDensity.current) { 62.dp.toPx() }
-    val maxOffsetPx = with(LocalDensity.current) { 34.dp.toPx() }
-    val swipeOffset = remember { Animatable(0f) }
+    val maxOffsetPx = with(LocalDensity.current) { 22.dp.toPx() }
+    val feedbackEnabled = QuizRepository.swipeDragFeedbackEnabled
+    // 直接用 Compose State 保存位移，确保松手切题与位移归零在同一帧同步完成，新题不会从偏移处滑入
+    var swipeOffsetPx by remember { mutableStateOf(0f) }
     val swipeScope = rememberCoroutineScope()
+    var resetJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var dragAmount by remember { mutableStateOf(0f) }
+
+    fun cancelResetAnimation() {
+        resetJob?.cancel()
+        resetJob = null
+    }
+
+    fun bounceBackToRest() {
+        cancelResetAnimation()
+        val startOffset = swipeOffsetPx
+        if (startOffset == 0f) return
+        resetJob = swipeScope.launch {
+            animate(
+                initialValue = startOffset,
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 110)
+            ) { value, _ -> swipeOffsetPx = value }
+        }
+    }
+
     val dragState = rememberDraggableState { dragDelta ->
+        cancelResetAnimation()
         dragAmount += dragDelta
-        val visualOffset = (dragAmount * 0.42f).coerceIn(-maxOffsetPx, maxOffsetPx)
-        swipeScope.launch { swipeOffset.snapTo(visualOffset) }
-    }
-
-    fun resetSwipeOffset() {
-        swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 140)) }
-    }
-
-    val offsetFraction = if (maxOffsetPx > 0f) {
-        (abs(swipeOffset.value) / maxOffsetPx).coerceIn(0f, 1f)
-    } else {
-        0f
+        swipeOffsetPx = if (feedbackEnabled) (dragAmount * 0.32f).coerceIn(-maxOffsetPx, maxOffsetPx) else 0f
     }
 
     return this
         .graphicsLayer {
-            translationX = swipeOffset.value
-            alpha = 1f - offsetFraction * 0.05f
+            translationX = swipeOffsetPx
+            alpha = 1f
         }
         .draggable(
             state = dragState,
             orientation = Orientation.Horizontal,
             onDragStarted = {
                 dragAmount = 0f
-                swipeScope.launch { swipeOffset.stop() }
+                cancelResetAnimation()
             },
             onDragStopped = {
-                when {
-                    dragAmount <= -thresholdPx -> onSwipeLeft()
-                    dragAmount >= thresholdPx -> onSwipeRight()
-                }
+                val delta = dragAmount
                 dragAmount = 0f
-                resetSwipeOffset()
+                cancelResetAnimation()
+                if (delta <= -thresholdPx || delta >= thresholdPx) {
+                    // 达到切题阈值：先把位移同步归零再换题，新题第一帧就在正常位置，无任何回弹滑动
+                    swipeOffsetPx = 0f
+                    if (delta <= -thresholdPx) onSwipeLeft() else onSwipeRight()
+                    swipeOffsetPx = 0f
+                } else {
+                    // 未达到阈值未切题：当前卡片平滑弹回原位
+                    bounceBackToRest()
+                }
             }
         )
 }

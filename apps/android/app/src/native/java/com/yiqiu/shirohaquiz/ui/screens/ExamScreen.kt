@@ -1361,48 +1361,63 @@ private fun Modifier.questionSwipeNavigation(
     onSwipeRight: () -> Unit
 ): Modifier {
     val thresholdPx = with(LocalDensity.current) { 80.dp.toPx() }
-    val maxOffsetPx = with(LocalDensity.current) { 28.dp.toPx() }
-    val swipeOffset = remember { Animatable(0f) }
+    val maxOffsetPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val feedbackEnabled = QuizRepository.swipeDragFeedbackEnabled
+    val offsetState = remember { androidx.compose.runtime.mutableStateOf(0f) }
     val swipeScope = rememberCoroutineScope()
-
-    fun resetSwipeOffset() {
-        swipeScope.launch { swipeOffset.animateTo(0f, animationSpec = tween(durationMillis = 130)) }
-    }
-
-    val offsetFraction = if (maxOffsetPx > 0f) {
-        (abs(swipeOffset.value) / maxOffsetPx).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
 
     return this
         .graphicsLayer {
-            translationX = swipeOffset.value
-            alpha = 1f - offsetFraction * 0.04f
+            translationX = offsetState.value
+            alpha = 1f
         }
-        .pointerInput(onSwipeLeft, onSwipeRight, thresholdPx, maxOffsetPx) {
+        .pointerInput(onSwipeLeft, onSwipeRight, thresholdPx, maxOffsetPx, feedbackEnabled) {
             var dragAmount = 0f
+            var resetJob: kotlinx.coroutines.Job? = null
+
+            fun bounceBackToRest() {
+                resetJob?.cancel()
+                val startOffset = offsetState.value
+                if (startOffset == 0f) return
+                resetJob = swipeScope.launch {
+                    androidx.compose.animation.core.animate(
+                        initialValue = startOffset,
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 110)
+                    ) { value, _ -> offsetState.value = value }
+                }
+            }
+
             detectHorizontalDragGestures(
                 onDragStart = {
                     dragAmount = 0f
-                    swipeScope.launch { swipeOffset.stop() }
+                    resetJob?.cancel()
+                    resetJob = null
+                    offsetState.value = 0f
                 },
                 onHorizontalDrag = { _, dragDelta ->
                     dragAmount += dragDelta
-                    val visualOffset = (dragAmount * 0.34f).coerceIn(-maxOffsetPx, maxOffsetPx)
-                    swipeScope.launch { swipeOffset.snapTo(visualOffset) }
+                    offsetState.value = if (feedbackEnabled) {
+                        (dragAmount * 0.3f).coerceIn(-maxOffsetPx, maxOffsetPx)
+                    } else 0f
                 },
                 onDragCancel = {
                     dragAmount = 0f
-                    resetSwipeOffset()
+                    bounceBackToRest()
                 },
                 onDragEnd = {
-                    when {
-                        dragAmount <= -thresholdPx -> onSwipeLeft()
-                        dragAmount >= thresholdPx -> onSwipeRight()
-                    }
+                    val delta = dragAmount
                     dragAmount = 0f
-                    resetSwipeOffset()
+                    resetJob?.cancel()
+                    resetJob = null
+                    if (delta <= -thresholdPx || delta >= thresholdPx) {
+                        // 同步归零后再切题，新题立即在正位显示，无回弹滑入动画
+                        offsetState.value = 0f
+                        if (delta <= -thresholdPx) onSwipeLeft() else onSwipeRight()
+                        offsetState.value = 0f
+                    } else {
+                        bounceBackToRest()
+                    }
                 }
             )
         }

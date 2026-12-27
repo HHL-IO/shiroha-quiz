@@ -108,17 +108,17 @@ fun CodeRichText(
                 }
                 is RichTextSegment.Code -> {
                     val baseTextColor = if (inOption) resolvedColor else defaultCodeTextColor(isDark)
+                    val configuredCodeSp = QuizRepository.codeFontSizeSp()
                     if (inOption) {
                         val highlighted = remember(segment.code, isDark, baseTextColor, themeSurface) {
                             highlightJavaCode(segment.code, baseTextColor, isDark)
                         }
-                        val codeFontSize = ((if (style.fontSize.isSpecified) style.fontSize.value else 15f) * 0.88f).coerceIn(11f, 20f)
                         Text(
                             text = highlighted,
                             modifier = Modifier.fillMaxWidth(),
                             fontFamily = FontFamily.Monospace,
-                            fontSize = codeFontSize.sp,
-                            lineHeight = (codeFontSize * 1.42f).sp,
+                            fontSize = configuredCodeSp.sp,
+                            lineHeight = (configuredCodeSp * 1.42f).sp,
                             color = baseTextColor,
                             textAlign = TextAlign.Start
                         )
@@ -128,7 +128,7 @@ fun CodeRichText(
                             language = segment.language,
                             isDark = isDark,
                             themeSurface = themeSurface,
-                            baseFontSize = style.fontSize
+                            configuredCodeSp = configuredCodeSp
                         )
                     }
                 }
@@ -146,7 +146,7 @@ private fun CodeBlockCard(
     language: String,
     isDark: Boolean,
     themeSurface: Color,
-    baseFontSize: TextUnit
+    configuredCodeSp: Int
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -154,7 +154,7 @@ private fun CodeBlockCard(
     val cardBorder = if (isDark) Color(0xFF3C3F41) else Color(0xFFDEE4F0)
     val mutedText = if (isDark) Color(0xFF8C8F96) else Color(0xFF6E7781)
     val accentColor = MaterialTheme.colorScheme.primary
-    val codeSp = ((if (baseFontSize.isSpecified) baseFontSize.value else 15f) * 0.8f).coerceIn(12f, 18f)
+    val codeSp = configuredCodeSp.toFloat().coerceIn(10f, 26f)
 
     var horizontalMode by remember(code) { mutableStateOf(false) }
     var expanded by remember(code) { mutableStateOf(false) }
@@ -273,13 +273,13 @@ private fun CodeBlockCard(
     }
 }
 
-private fun defaultCodeTextColor(isDark: Boolean): Color =
+internal fun defaultCodeTextColor(isDark: Boolean): Color =
     if (isDark) Color(0xFFA9B7C6) else Color(0xFF1F2328)
 
 /**
  * IDEA 风格语法高亮：浅色采用 IntelliJ 经典蓝关键字/绿字符串，深色采用 Darcula 配色。
  */
-private fun highlightJavaCode(code: String, baseColor: Color, isDark: Boolean): AnnotatedString {
+internal fun highlightJavaCode(code: String, baseColor: Color, isDark: Boolean): AnnotatedString {
     val keywordColor = if (isDark) Color(0xFFCC7832) else Color(0xFF0033B3)
     val stringColor = if (isDark) Color(0xFF6A8759) else Color(0xFF067D17)
     val numberColor = if (isDark) Color(0xFF6897BB) else Color(0xFF1750EB)

@@ -283,7 +283,7 @@ class PracticeSetupLayoutTest {
                 val gaps = mutableMapOf<String, Float>()
                 val density = context.resources.displayMetrics.density
                 for ((label, tag) in listOf("首页" to "home_shortcuts", "练习" to "practice_setup_panel",
-                    "导入" to "import_editor_card", "分析" to "study_metrics", "我的" to "me_features")) {
+                    "导入" to "import_editor_card", "分析" to "study_metrics", "设置" to "me_features")) {
                     if (label != "首页") {
                         val tab = currentNodes().first { node ->
                             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } &&

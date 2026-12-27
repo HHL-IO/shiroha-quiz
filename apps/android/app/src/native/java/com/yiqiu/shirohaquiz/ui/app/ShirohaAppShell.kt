@@ -123,7 +123,7 @@ private enum class MainTab(
     Practice("练习", Icons.Rounded.School),
     Insights("分析", Icons.Rounded.Insights),
     Import("导入", Icons.Rounded.ImportExport),
-    Me("我的", Icons.Rounded.Settings),
+    Me("设置", Icons.Rounded.Settings),
     Exam("考试", Icons.Rounded.School, showInBottomBar = false),
     BankList("题库管理", Icons.Rounded.Dashboard, showInBottomBar = false),
     QuestionSearch("题目搜索", Icons.Rounded.Search, showInBottomBar = false),

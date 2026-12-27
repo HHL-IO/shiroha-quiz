@@ -339,6 +339,36 @@ class StudyProgressTest {
         assertFalse(quiz.phoneInkAnnotationsEnabled)
     }
 
+    @Test fun codeFontSizeLevelAndSwipeFeedbackPersist() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        quiz.resetForTesting()
+        quiz.init(context)
+        assertEquals(2, quiz.codeFontSizeLevel)
+        assertEquals(17, quiz.codeFontSizeSp())
+        assertTrue(quiz.swipeDragFeedbackEnabled)
+
+        quiz.setCodeFontSizeLevel(context, 4)
+        quiz.setSwipeDragFeedbackEnabled(context, false)
+        assertEquals(21, quiz.codeFontSizeSp())
+
+        quiz.resetForTesting()
+        quiz.init(context)
+        assertEquals(4, quiz.codeFontSizeLevel)
+        assertEquals(21, quiz.codeFontSizeSp())
+        assertFalse(quiz.swipeDragFeedbackEnabled)
+
+        // Out-of-range level is coerced safely
+        quiz.setCodeFontSizeLevel(context, 99)
+        assertEquals(21, quiz.codeFontSizeSp())
+        quiz.setCodeFontSizeLevel(context, -3)
+        assertEquals(13, quiz.codeFontSizeSp())
+
+        // Restore defaults for subsequent tests
+        quiz.setCodeFontSizeLevel(context, 2)
+        quiz.setSwipeDragFeedbackEnabled(context, true)
+        quiz.resetForTesting()
+    }
+
     @Test fun variantSubPracticeKeepsOriginalRoundSeparateAndResumable() {
         seed()
         val bank = quiz.banks.first()

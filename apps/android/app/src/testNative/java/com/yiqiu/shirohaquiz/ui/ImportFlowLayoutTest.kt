@@ -234,7 +234,7 @@ class ImportFlowLayoutTest {
     }
 
     @Test fun promptAndModel() {
-        click("我的")
+        click("设置")
         click("AI 设置")
         shot("android-settings", "获取模型列表")
         click("获取模型列表")
@@ -257,7 +257,7 @@ class ImportFlowLayoutTest {
     }
 
     @Test fun editAllTasksAndResetWithoutChangingService() {
-        click("我的")
+        click("设置")
         click("AI 设置")
         click("提示词管理")
         for (task in PromptTask.entries) {

@@ -255,6 +255,8 @@ object QuizRepository {
     private const val KEY_TABLET_SIDE_NAVIGATION_ENABLED = "tablet_side_navigation_enabled"
     private const val KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2 = "phone_ink_annotations_enabled_v2"
     private const val KEY_CODE_BLOCK_AUTO_FORMAT_ENABLED = "code_block_auto_format_enabled"
+    private const val KEY_CODE_FONT_SIZE_LEVEL = "code_font_size_level"
+    private const val KEY_SWIPE_DRAG_FEEDBACK_ENABLED = "swipe_drag_feedback_enabled"
     private const val KEY_QUESTION_ID_INTEGRITY_MIGRATION_VERSION = "question_id_integrity_migration_version"
     private const val QUESTION_ID_INTEGRITY_MIGRATION_VERSION = 1
     private const val KEY_QUESTION_FONT_SIZE_MODE = "question_font_size_mode"
@@ -448,6 +450,9 @@ object QuizRepository {
         private set
     var phoneInkAnnotationsEnabled by mutableStateOf(false)
     var codeBlockAutoFormatEnabled by mutableStateOf(true)
+    val CODE_FONT_SIZE_LEVELS = listOf(13, 15, 17, 19, 21)
+    var codeFontSizeLevel by mutableStateOf(2)
+    var swipeDragFeedbackEnabled by mutableStateOf(true)
         private set
     var questionFontSizeMode by mutableStateOf("standard")
         private set
@@ -738,6 +743,8 @@ object QuizRepository {
         tabletSideNavigationEnabled = prefs.getBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, false)
         phoneInkAnnotationsEnabled = prefs.getBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2, false)
         codeBlockAutoFormatEnabled = prefs.getBoolean(KEY_CODE_BLOCK_AUTO_FORMAT_ENABLED, true)
+        codeFontSizeLevel = prefs.getInt(KEY_CODE_FONT_SIZE_LEVEL, 2).coerceIn(0, CODE_FONT_SIZE_LEVELS.lastIndex)
+        swipeDragFeedbackEnabled = prefs.getBoolean(KEY_SWIPE_DRAG_FEEDBACK_ENABLED, true)
         questionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_QUESTION_FONT_SIZE_MODE, "standard"))
         optionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_OPTION_FONT_SIZE_MODE, "standard"))
         compactOptionsEnabled = prefs.getBoolean(KEY_COMPACT_OPTIONS_ENABLED, false)
@@ -3199,6 +3206,20 @@ object QuizRepository {
     fun setCodeBlockAutoFormatEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
         codeBlockAutoFormatEnabled = enabled
+        persist()
+    }
+
+    fun codeFontSizeSp(): Int = CODE_FONT_SIZE_LEVELS[codeFontSizeLevel.coerceIn(0, CODE_FONT_SIZE_LEVELS.lastIndex)]
+
+    fun setCodeFontSizeLevel(context: Context, level: Int) {
+        appContext = context.applicationContext
+        codeFontSizeLevel = level.coerceIn(0, CODE_FONT_SIZE_LEVELS.lastIndex)
+        persist()
+    }
+
+    fun setSwipeDragFeedbackEnabled(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        swipeDragFeedbackEnabled = enabled
         persist()
     }
 
@@ -5814,6 +5835,9 @@ object QuizRepository {
     }
 
     internal fun resetForTesting() {
+        codeBlockAutoFormatEnabled = true
+        codeFontSizeLevel = 2
+        swipeDragFeedbackEnabled = true
         masteryThreshold = 2
         progressFilter = 0
         banks.clear()
@@ -7005,6 +7029,8 @@ object QuizRepository {
             .putBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, tabletSideNavigationEnabled)
             .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2, phoneInkAnnotationsEnabled)
             .putBoolean(KEY_CODE_BLOCK_AUTO_FORMAT_ENABLED, codeBlockAutoFormatEnabled)
+            .putInt(KEY_CODE_FONT_SIZE_LEVEL, codeFontSizeLevel)
+            .putBoolean(KEY_SWIPE_DRAG_FEEDBACK_ENABLED, swipeDragFeedbackEnabled)
             .putString(KEY_QUESTION_FONT_SIZE_MODE, questionFontSizeMode)
             .putString(KEY_OPTION_FONT_SIZE_MODE, optionFontSizeMode)
             .putBoolean(KEY_COMPACT_OPTIONS_ENABLED, compactOptionsEnabled)
