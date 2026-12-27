@@ -1,6 +1,9 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
 import com.yiqiu.shirohaquiz.state.BankChapter
+import com.yiqiu.shirohaquiz.state.BankOverwriteMatcher
+import com.yiqiu.shirohaquiz.state.BankOverwritePreview
+import com.yiqiu.shirohaquiz.state.BankOverwriteSummary
 import com.yiqiu.shirohaquiz.state.BankImportSelection
 
 import androidx.compose.animation.core.RepeatMode
@@ -1908,9 +1911,23 @@ internal fun ImportScreen(
                                     }
                                 }
                             )
+                            ActionPillButton(
+                                icon = Icons.Rounded.Refresh,
+                                text = "更新题库",
+                                primary = saveMode == ImportSaveMode.OVERWRITE_BANK.name,
+                                modifier = Modifier.weight(1f),
+                                fillWidthContent = true,
+                                onClick = { saveMode = ImportSaveMode.OVERWRITE_BANK.name }
+                            )
                         }
                         Spacer(Modifier.height(10.dp))
-                        if (saveMode == ImportSaveMode.NEW_BANK.name) {
+                        if (saveMode == ImportSaveMode.OVERWRITE_BANK.name) {
+                            OverwriteBankImportPanel(
+                                questions = questionsToSave,
+                                chapters = chaptersToSave,
+                                onFinished = onImportSaved
+                            )
+                        } else if (saveMode == ImportSaveMode.NEW_BANK.name) {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 OutlinedTextField(
                                     value = newBankName,
@@ -5189,7 +5206,251 @@ private fun ImportStepHeroCard() {
 
 private enum class ImportSaveMode {
     NEW_BANK,
-    APPEND_TO_BANK
+    APPEND_TO_BANK,
+    OVERWRITE_BANK
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OverwriteBankImportPanel(
+    questions: List<Question>,
+    chapters: List<BankChapter>,
+    onFinished: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var targetBankId by rememberSaveable { mutableStateOf<String?>(null) }
+    var keepUnmatched by rememberSaveable { mutableStateOf(true) }
+    var preview by remember { mutableStateOf<BankOverwritePreview?>(null) }
+    var previewComputing by remember { mutableStateOf(false) }
+    var showConfirm by remember { mutableStateOf(false) }
+    var showUndoConfirm by remember { mutableStateOf(false) }
+    var isWorking by remember { mutableStateOf(false) }
+    var resultText by remember { mutableStateOf<String?>(null) }
+    var resultIsWarn by remember { mutableStateOf(false) }
+
+    val target = QuizRepository.banks.firstOrNull { it.id == targetBankId }
+        ?: QuizRepository.activeBank()
+        ?: QuizRepository.banks.firstOrNull()
+    val resolvedTargetId = target?.id
+
+    LaunchedEffect(resolvedTargetId, target?.questions, questions) {
+        val currentTarget = QuizRepository.banks.firstOrNull { it.id == resolvedTargetId }
+        if (currentTarget == null || questions.isEmpty()) {
+            preview = null
+            return@LaunchedEffect
+        }
+        previewComputing = true
+        val oldQuestions = currentTarget.questions.toList()
+        preview = withContext(Dispatchers.Default) {
+            BankOverwriteMatcher.preview(oldQuestions, questions)
+        }
+        previewComputing = false
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        NoticeCard(
+            "用本次导入的题目替换目标题库内容。系统按题干与题号自动对齐原题，保留错题集（含掌握状态）、收藏、笔记与已练进度，并在覆盖前自动留存可撤销快照。",
+            warning = false
+        )
+        if (QuizRepository.banks.isEmpty()) {
+            NoticeCard("当前还没有题库可更新，请先选择「新建题库」保存。", warning = true)
+        } else {
+            Text(
+                text = "选择要覆盖更新的目标题库",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuizRepository.banks.forEach { bank ->
+                    val selected = bank.id == resolvedTargetId
+                    ActionPillButton(
+                        icon = Icons.Rounded.Done,
+                        text = bankDisplayPath(bank.groupName, bank.name),
+                        primary = selected,
+                        onClick = {
+                            targetBankId = bank.id
+                            resultText = null
+                        }
+                    )
+                }
+            }
+
+            if (target != null) {
+                val currentTarget = target
+                val bankWrongCount = QuizRepository.wrongBook.count { it.bankId == currentTarget.id }
+                val bankFavoriteCount = QuizRepository.favoriteQuestions.count { it.bankId == currentTarget.id }
+                val p = preview
+                NoticeCard(
+                    buildString {
+                        append("原题库 ${currentTarget.questions.size} 题 → 新题库 ${questions.size} 题\n")
+                        if (previewComputing || p == null) {
+                            append("正在计算新旧题匹配关系…")
+                        } else {
+                            append("匹配原题 ${p.matchedCount} 题 · 新增题 ${p.addedCount} 题 · 未匹配旧题 ${p.unmatchedOldCount} 题\n")
+                        }
+                        append("当前本库错题 $bankWrongCount 道、收藏 $bankFavoriteCount 道")
+                    },
+                    warning = false
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("保留未匹配的旧错题与收藏", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "开启：新文件中未匹配到的旧错题/收藏仍保留（推荐）；关闭：随未匹配旧题一并清理。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = keepUnmatched,
+                        onCheckedChange = { keepUnmatched = it }
+                    )
+                }
+                if (!keepUnmatched && p != null && p.unmatchedOldCount > 0) {
+                    NoticeCard(
+                        "已关闭保护：未匹配的 ${p.unmatchedOldCount} 道旧题若有对应错题/收藏将被移除。",
+                        warning = true
+                    )
+                }
+
+                resultText?.let { NoticeCard(it, warning = resultIsWarn) }
+
+                ActionPillButton(
+                    icon = Icons.Rounded.Refresh,
+                    text = if (isWorking) "正在更新题库…" else "更新选中题库（保留错题）",
+                    primary = true,
+                    enabled = questions.isNotEmpty() && !isWorking && !previewComputing,
+                    onClick = {
+                        resultText = null
+                        showConfirm = true
+                    }
+                )
+                if (resultText != null && resultIsWarn == false) {
+                    ActionPillButton(
+                        icon = Icons.Rounded.PlayArrow,
+                        text = "完成并返回",
+                        primary = false,
+                        onClick = onFinished
+                    )
+                }
+            }
+        }
+
+        if (QuizRepository.hasBankOverwriteSnapshot) {
+            NoticeCard(
+                "可撤销快照：${QuizRepository.lastBankOverwriteSnapshotLabel.orEmpty()}",
+                warning = false
+            )
+            ActionPillButton(
+                icon = Icons.Rounded.Refresh,
+                text = "撤销上次题库覆盖",
+                primary = false,
+                enabled = !isWorking,
+                onClick = { showUndoConfirm = true }
+            )
+        }
+    }
+
+    if (showConfirm && target != null) {
+        val t = target
+        val p = preview
+        AlertDialog(
+            onDismissRequest = { if (!isWorking) showConfirm = false },
+            title = { Text("确认覆盖更新题库？") },
+            text = {
+                Text(
+                    buildString {
+                        append("目标：${bankDisplayPath(t.groupName, t.name)}\n")
+                        append("题量：${t.questions.size} → ${questions.size} 题\n")
+                        if (p != null) {
+                            append("匹配原题：${p.matchedCount} 题（继承原错题/收藏/笔记关联）\n")
+                            append("全新题目：${p.addedCount} 题\n")
+                            append("未匹配旧题：${p.unmatchedOldCount} 题\n")
+                        }
+                        append(
+                            if (keepUnmatched) "错题策略：匹配的更新题目内容，未匹配的旧错题继续保留。\n"
+                            else "错题策略：匹配的更新题目内容，未匹配的旧错题将被清理。\n"
+                        )
+                        append("原题库与错题会先自动留存快照，覆盖后可一键撤销。")
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isWorking,
+                    onClick = {
+                        showConfirm = false
+                        isWorking = true
+                        scope.launch {
+                            val summary = runCatching {
+                                withContext(Dispatchers.Default) {
+                                    QuizRepository.overwriteBankWithImportedQuestions(
+                                        context = context,
+                                        bankId = t.id,
+                                        newQuestions = questions,
+                                        chapters = chapters,
+                                        keepUnmatchedEntries = keepUnmatched
+                                    )
+                                }
+                            }.getOrNull()
+                            isWorking = false
+                            if (summary != null) {
+                                resultIsWarn = false
+                                resultText = buildString {
+                                    append("更新成功：目标题库现为 ${summary.totalNew} 题。\n")
+                                    append("匹配并刷新 ${summary.alignedCount} 题，新增 ${summary.addedCount} 题，未匹配旧题 ${summary.unmatchedOldCount} 题。\n")
+                                    append("错题集现存 ${summary.keptWrongCount} 题")
+                                    if (summary.removedUnmatchedWrongCount > 0) append("（已清理未匹配 ${summary.removedUnmatchedWrongCount} 题）")
+                                    append("，收藏现存 ${summary.keptFavoriteCount} 题。")
+                                }
+                            } else {
+                                resultIsWarn = true
+                                resultText = "更新失败：题库不存在或导入题目为空，原题库数据未改动。"
+                            }
+                        }
+                    }
+                ) { Text("确认更新") }
+            },
+            dismissButton = {
+                TextButton(enabled = !isWorking, onClick = { showConfirm = false }) { Text("取消") }
+            }
+        )
+    }
+
+    if (showUndoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUndoConfirm = false },
+            title = { Text("撤销上次题库覆盖？") },
+            text = {
+                Text("将恢复到覆盖前的题库题目、错题与收藏状态（${QuizRepository.lastBankOverwriteSnapshotLabel.orEmpty()}），本次覆盖引入的改动会被还原。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showUndoConfirm = false
+                    val ok = QuizRepository.undoLastBankOverwrite(context)
+                    resultIsWarn = !ok
+                    resultText = if (ok) {
+                        preview = null
+                        "已撤销上次覆盖：题库、错题与收藏已恢复至覆盖前状态。"
+                    } else {
+                        "撤销失败：未找到有效的覆盖快照文件。"
+                    }
+                }) { Text("确认撤销") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUndoConfirm = false }) { Text("取消") }
+            }
+        )
+    }
 }
 
 private fun defaultImportBankName(fileName: String): String {

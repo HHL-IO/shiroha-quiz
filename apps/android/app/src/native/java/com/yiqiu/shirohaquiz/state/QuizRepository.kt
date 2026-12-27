@@ -772,6 +772,7 @@ object QuizRepository {
         studyRecords.addAll(migratedStudyRecords)
         savedRound = prefs.getString(KEY_SAVED_ROUND, null)?.let { JSONObject(it) }
         rememberAttempts(migratedStudyRecords)
+        loadBankOverwriteSnapshotLabel(context)
         val questionIdIntegrityChanged = needsQuestionIdIntegrityMigration && (
             restoredBankRepairs.any { it.idChanged } ||
                 migratedWrongBook != restoredWrongBook ||
@@ -1311,6 +1312,188 @@ object QuizRepository {
             resetPracticeState()
             resetExam()
         }
+        persist()
+        return true
+    }
+
+    private val bankOverwriteSnapshotLabelState = mutableStateOf<String?>(null)
+
+    /** Whether a rollback snapshot from the latest bank overwrite is available. */
+    val hasBankOverwriteSnapshot: Boolean get() = bankOverwriteSnapshotLabelState.value != null
+    val lastBankOverwriteSnapshotLabel: String? get() = bankOverwriteSnapshotLabelState.value
+
+    private fun bankOverwriteSnapshotFile(context: Context): File =
+        File(context.filesDir, "bank_overwrite_snapshot_v1.json")
+
+    private fun loadBankOverwriteSnapshotLabel(context: Context) {
+        val file = bankOverwriteSnapshotFile(context)
+        val label = runCatching {
+            if (file.isFile) {
+                JSONObject(file.readText()).optString("label").takeIf { it.isNotBlank() }
+            } else null
+        }.getOrNull()
+        bankOverwriteSnapshotLabelState.value = label
+    }
+
+    /**
+     * Overwrites a bank with newly imported questions while preserving wrong-book entries, favorites,
+     * study notes and practiced marks. Matched questions inherit their old IDs via content alignment so
+     * existing associations survive the fresh random IDs generated during re-import.
+     */
+    fun overwriteBankWithImportedQuestions(
+        context: Context,
+        bankId: String,
+        newQuestions: List<Question>,
+        chapters: List<BankChapter> = emptyList(),
+        keepUnmatchedEntries: Boolean = true
+    ): BankOverwriteSummary? {
+        if (newQuestions.isEmpty()) return null
+        appContext = context.applicationContext
+        val bankIndex = banks.indexOfFirst { it.id == bankId }
+        if (bankIndex < 0) return null
+        val oldBank = banks[bankIndex]
+
+        val alignment = BankOverwriteMatcher.align(oldBank.questions, newQuestions)
+        val alignedCount = alignment.count { it != null }
+        val inherited = newQuestions.mapIndexed { idx, q ->
+            val oldIdx = alignment[idx]
+            if (oldIdx != null) q.copy(id = oldBank.questions[oldIdx].id) else q
+        }
+
+        // Save a rollback snapshot to a private file (avoids doubling SharedPreferences transaction size).
+        val snapshotSaved = runCatching {
+            val label = "${oldBank.name} · 覆盖前 ${oldBank.questions.size} 题"
+            val snapshotRoot = JSONObject()
+                .put("bankId", bankId)
+                .put("label", label)
+                .put("timestamp", System.currentTimeMillis())
+                .put("bank", banksToJson(listOf(oldBank)))
+                .put("wrong", wrongBookToJson(wrongBook.filter { it.bankId == bankId }))
+                .put("favorites", favoriteQuestionsToJson(favoriteQuestions.filter { it.bankId == bankId }))
+            val target = bankOverwriteSnapshotFile(context)
+            val tmp = File(target.parentFile, target.name + ".tmp")
+            tmp.writeText(snapshotRoot.toString())
+            if (target.exists()) target.delete()
+            tmp.renameTo(target)
+            label
+        }.getOrNull()
+        bankOverwriteSnapshotLabelState.value = snapshotSaved
+
+        val importedAssetDir = File(
+            context.filesDir,
+            "question_assets/import_overwrite_${System.currentTimeMillis()}"
+        ).apply { mkdirs() }
+        val normalizedAssets = inherited.map { normalizeImportedQuestionAssets(it, emptyMap(), importedAssetDir) }
+        val chapterResult = withImportedChapters(
+            oldBank.copy(questions = emptyList(), chapters = emptyList()),
+            normalizedAssets,
+            chapters
+        )
+        val cleanBank = sanitizeBank(
+            oldBank.copy(questions = chapterResult.questions, chapters = chapterResult.chapters)
+        )
+        banks[bankIndex] = cleanBank
+        val newById = cleanBank.questions.associateBy { it.id }
+
+        var keptWrongCount = 0
+        var removedUnmatchedWrongCount = 0
+        for (i in wrongBook.indices.reversed()) {
+            val entry = wrongBook[i]
+            if (entry.bankId != bankId) continue
+            val updated = newById[entry.question.id]
+            when {
+                updated != null -> {
+                    wrongBook[i] = entry.copy(bankName = oldBank.name, question = updated)
+                    keptWrongCount++
+                }
+                keepUnmatchedEntries -> keptWrongCount++
+                else -> {
+                    wrongBook.removeAt(i)
+                    removedUnmatchedWrongCount++
+                }
+            }
+        }
+
+        var keptFavoriteCount = 0
+        var removedUnmatchedFavoriteCount = 0
+        for (i in favoriteQuestions.indices.reversed()) {
+            val entry = favoriteQuestions[i]
+            if (entry.bankId != bankId) continue
+            val updated = newById[entry.question.id]
+            when {
+                updated != null -> {
+                    favoriteQuestions[i] = entry.copy(bankName = oldBank.name, question = updated)
+                    keptFavoriteCount++
+                }
+                keepUnmatchedEntries -> keptFavoriteCount++
+                else -> {
+                    favoriteQuestions.removeAt(i)
+                    removedUnmatchedFavoriteCount++
+                }
+            }
+        }
+
+        val validIds = cleanBank.questions.map { it.id }.toSet()
+        slashedQuestions.removeAll { it.bankId == bankId && it.questionKey !in validIds }
+
+        val maxIndex = (cleanBank.questions.size - 1).coerceAtLeast(0)
+        val bankProgressKey = "BANK:$bankId"
+        val legacyProgress = practiceSequentialProgress.remove(bankId)
+        val savedProgress = practiceSequentialProgress[bankProgressKey] ?: legacyProgress
+        if (cleanBank.questions.isEmpty()) {
+            practiceSequentialProgress.remove(bankProgressKey)
+            practiceReciteSequentialProgress.remove(bankProgressKey)
+        } else {
+            savedProgress?.let { practiceSequentialProgress[bankProgressKey] = it.coerceIn(0, maxIndex) }
+            practiceReciteSequentialProgress[bankProgressKey]?.let {
+                practiceReciteSequentialProgress[bankProgressKey] = it.coerceIn(0, maxIndex)
+            }
+        }
+
+        if (activeBankId == bankId) {
+            resetPracticeState()
+            resetExam()
+        }
+        persist()
+        return BankOverwriteSummary(
+            totalNew = cleanBank.questions.size,
+            alignedCount = alignedCount,
+            addedCount = cleanBank.questions.size - alignedCount,
+            unmatchedOldCount = (oldBank.questions.size - alignedCount).coerceAtLeast(0),
+            keptWrongCount = keptWrongCount,
+            removedUnmatchedWrongCount = removedUnmatchedWrongCount,
+            keptFavoriteCount = keptFavoriteCount,
+            removedUnmatchedFavoriteCount = removedUnmatchedFavoriteCount
+        )
+    }
+
+    fun undoLastBankOverwrite(context: Context): Boolean {
+        appContext = context.applicationContext
+        val file = bankOverwriteSnapshotFile(context)
+        if (!file.isFile) return false
+        val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return false
+        val bankId = root.optString("bankId")
+        if (bankId.isBlank()) return false
+        val restoredBank = runCatching {
+            parseBanksJson(root.optString("bank")).firstOrNull { it.id == bankId }
+        }.getOrNull() ?: return false
+        val restoredWrong = runCatching { parseWrongBookJson(root.optString("wrong")) }.getOrDefault(emptyList())
+            .filter { it.bankId == bankId }
+        val restoredFavorites = runCatching { parseFavoriteQuestionsJson(root.optString("favorites")) }.getOrDefault(emptyList())
+            .filter { it.bankId == bankId }
+
+        val idx = banks.indexOfFirst { it.id == bankId }
+        if (idx >= 0) banks[idx] = restoredBank else banks.add(restoredBank)
+        wrongBook.removeAll { it.bankId == bankId }
+        wrongBook.addAll(restoredWrong)
+        favoriteQuestions.removeAll { it.bankId == bankId }
+        favoriteQuestions.addAll(restoredFavorites)
+        if (activeBankId == bankId) {
+            resetPracticeState()
+            resetExam()
+        }
+        runCatching { file.delete() }
+        bankOverwriteSnapshotLabelState.value = null
         persist()
         return true
     }
@@ -5611,6 +5794,8 @@ object QuizRepository {
         practiceReciteSequentialProgress.clear()
         savedRound = null
         variantSuspendedRound = null
+        bankOverwriteSnapshotLabelState.value = null
+        appContext?.let { runCatching { bankOverwriteSnapshotFile(it).delete() } }
         studyRecords.clear()
         resetRememberedWrongBookState()
         activeBankId = null
@@ -5630,6 +5815,8 @@ object QuizRepository {
         practiceReciteSequentialProgress.clear()
         savedRound = null
         variantSuspendedRound = null
+        bankOverwriteSnapshotLabelState.value = null
+        appContext?.let { runCatching { bankOverwriteSnapshotFile(it).delete() } }
         studyRecords.clear()
         resetRememberedWrongBookState()
         activeBankId = null
