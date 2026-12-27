@@ -140,4 +140,24 @@ class PracticeActionsTest {
         assertTrue(QuizRepository.recordReciteFlashcardReview(context, "EASY"))
         assertEquals(1, QuizRepository.wrongBook.single().streakCorrectCount)
     }
+
+    @Test
+    fun portraitOptionBreathingGap_onlyAppliesOnTabletPortraitWithoutInk() {
+        val tabletPortrait = com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
+            screenWidthDp = 668, isLandscapeTwoPane = false, inkVisible = false, budgetPx = 2300, density = 2.8125f
+        )
+        assertTrue(tabletPortrait in 90f..110f)
+        // Phone portrait: unchanged
+        assertEquals(0f, com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
+            screenWidthDp = 393, isLandscapeTwoPane = false, inkVisible = false, budgetPx = 2300, density = 2.8125f), 0.001f)
+        // Landscape two-pane: unchanged
+        assertEquals(0f, com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
+            screenWidthDp = 1000, isLandscapeTwoPane = true, inkVisible = false, budgetPx = 2300, density = 2.8125f), 0.001f)
+        // Ink toolbar visible: unchanged
+        assertEquals(0f, com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
+            screenWidthDp = 668, isLandscapeTwoPane = false, inkVisible = true, budgetPx = 2300, density = 2.8125f), 0.001f)
+        // Tiny window budget: shrinks proportionally instead of pushing content off-screen
+        assertTrue(com.yiqiu.shirohaquiz.ui.screens.portraitOptionBreathingGapDp(
+            screenWidthDp = 668, isLandscapeTwoPane = false, inkVisible = false, budgetPx = 560, density = 2.8125f) < 25f)
+    }
 }

@@ -253,7 +253,7 @@ object QuizRepository {
     private const val KEY_CARD_ANIMATION_ENABLED = "card_animation_enabled"
     private const val KEY_SHIROHA_MODE_ENABLED = "shiroha_mode_enabled"
     private const val KEY_TABLET_SIDE_NAVIGATION_ENABLED = "tablet_side_navigation_enabled"
-    private const val KEY_PHONE_INK_ANNOTATIONS_ENABLED = "phone_ink_annotations_enabled"
+    private const val KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2 = "phone_ink_annotations_enabled_v2"
     private const val KEY_QUESTION_ID_INTEGRITY_MIGRATION_VERSION = "question_id_integrity_migration_version"
     private const val QUESTION_ID_INTEGRITY_MIGRATION_VERSION = 1
     private const val KEY_QUESTION_FONT_SIZE_MODE = "question_font_size_mode"
@@ -734,7 +734,7 @@ object QuizRepository {
         cardAnimationEnabled = prefs.getBoolean(KEY_CARD_ANIMATION_ENABLED, true)
         shirohaModeEnabled = prefs.getBoolean(KEY_SHIROHA_MODE_ENABLED, true)
         tabletSideNavigationEnabled = prefs.getBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, false)
-        phoneInkAnnotationsEnabled = prefs.getBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, context.resources.configuration.smallestScreenWidthDp >= 600)
+        phoneInkAnnotationsEnabled = prefs.getBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2, false)
         questionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_QUESTION_FONT_SIZE_MODE, "standard"))
         optionFontSizeMode = normalizeReadingSizeMode(prefs.getString(KEY_OPTION_FONT_SIZE_MODE, "standard"))
         compactOptionsEnabled = prefs.getBoolean(KEY_COMPACT_OPTIONS_ENABLED, false)
@@ -1684,7 +1684,8 @@ object QuizRepository {
         sourceItems: List<PracticeQuestionSource>? = null,
         sessionScopeType: String? = null,
         sessionScopeName: String? = null,
-        reciteMode: Boolean = false
+        reciteMode: Boolean = false,
+        keepVariantSuspendedRound: Boolean = false
     ): Boolean {
         val selectedTypes = allowedTypes.ifEmpty { objectiveQuestionTypes() }
         val fallbackBank = activeBank()
@@ -1704,6 +1705,7 @@ object QuizRepository {
         }
         val filteredItems = rawItems.filter { it.question.type in selectedTypes }
         if (filteredItems.isEmpty()) return false
+        if (!keepVariantSuspendedRound) variantSuspendedRound = null
         val count = questionCount.coerceIn(1, filteredItems.size)
         val selectedItems = if (filteredItems.any { it.question.isMatching }) {
             val seen = if (practicePreferUnseenEnabled && randomize) banks.associate { it.id to it.practicedIds } else emptyMap()
@@ -2038,7 +2040,13 @@ object QuizRepository {
 
     // Only the most recently saved round is resumable. Submitted answers live in its study record.
     private var savedRound by mutableStateOf<JSONObject?>(null)
+    private var variantSuspendedRound by mutableStateOf<JSONObject?>(null)
     private var continuedRecordId by mutableStateOf<String?>(null)
+
+    /** True while an AI variant sub-practice is running with a suspended original practice. */
+    val isVariantSubPractice: Boolean get() = variantSuspendedRound != null
+    val variantSuspendedSourceLabel: String?
+        get() = variantSuspendedRound?.optString("label")?.takeIf { it.isNotBlank() }
     var sessionShuffle by mutableStateOf(false)
         private set
 
@@ -2097,6 +2105,57 @@ object QuizRepository {
 
     fun resumeSavedRound(): Boolean {
         val round = savedRound ?: return false
+        if (!restoreRoundSnapshot(round)) return false
+        discardSavedRound()
+        return true
+    }
+
+    /**
+     * Starts an AI variant sub-practice without losing the ongoing practice.
+     * The original round is snapshotted in memory (and its submitted answers persisted),
+     * so finishing or leaving the variant practice can restore the prior session.
+     */
+    fun startVariantSubPractice(sources: List<PracticeQuestionSource>, sourceLabel: String): Boolean {
+        if (sources.isEmpty()) return false
+        if (variantSuspendedRound == null && practiceQuestions.isNotEmpty()) {
+            practiceTime.focus(null)
+            saveSequentialProgressForPracticeExit()
+            finishPracticeSessionIfNeeded(advanceSequentialProgress = false, saveNow = false)
+            val snapshot = if (practiceQuestions.isNotEmpty() &&
+                practiceQuestionSessionKeys.size == practiceQuestions.size &&
+                practiceQuestionSessionKeys.all { !practiceQuestionBankIds[it].isNullOrBlank() }
+            ) captureRound() else null
+            resetPracticeState()
+            variantSuspendedRound = snapshot
+            persist()
+        } else if (practiceQuestions.isNotEmpty()) {
+            finishPracticeSessionIfNeeded(advanceSequentialProgress = false, saveNow = false)
+            resetPracticeState()
+            persist()
+        }
+        return startPracticeSession(
+            questionCount = sources.size,
+            allowedTypes = sources.map { it.question.type }.toSet(),
+            sourceItems = sources,
+            sourceLabel = sourceLabel,
+            randomize = false,
+            keepVariantSuspendedRound = true
+        )
+    }
+
+    fun returnToSuspendedPractice(): Boolean {
+        val round = variantSuspendedRound ?: return false
+        variantSuspendedRound = null
+        if (practiceQuestions.isNotEmpty()) {
+            finishPracticeSessionIfNeeded(advanceSequentialProgress = false, saveNow = false)
+        }
+        resetPracticeState()
+        val ok = restoreRoundSnapshot(round)
+        persist()
+        return ok
+    }
+
+    private fun restoreRoundSnapshot(round: JSONObject): Boolean {
         val refs = round.getJSONArray("refs")
         val record = findStudyRecord(round.optString("record"))
         val submitted = round.getJSONArray("submitted")
@@ -2122,7 +2181,7 @@ object QuizRepository {
                 sourceItems = items, sourceLabel = round.getString("label"), randomize = false,
                 practiceMode = round.getString("mode"), batchGroupSize = round.getInt("batchSize"),
                 sessionScopeType = round.optString("scope"), sessionScopeName = round.optString("scopeName"),
-                reciteMode = round.getBoolean("recite")
+                reciteMode = round.getBoolean("recite"), keepVariantSuspendedRound = true
             )) return false
         continuedRecordId = record?.id
         practiceSequentialBankId = round.optString("progressKey").ifBlank { null }
@@ -2150,7 +2209,6 @@ object QuizRepository {
         }
         goToPracticeQuestion(round.getInt("index"))
         selectedAnswer = parseOrderedStringArray(round.getJSONArray("selection"))
-        discardSavedRound()
         return true
     }
 
@@ -5552,6 +5610,7 @@ object QuizRepository {
         practiceSequentialProgress.clear()
         practiceReciteSequentialProgress.clear()
         savedRound = null
+        variantSuspendedRound = null
         studyRecords.clear()
         resetRememberedWrongBookState()
         activeBankId = null
@@ -5570,6 +5629,7 @@ object QuizRepository {
         practiceSequentialProgress.clear()
         practiceReciteSequentialProgress.clear()
         savedRound = null
+        variantSuspendedRound = null
         studyRecords.clear()
         resetRememberedWrongBookState()
         activeBankId = null
@@ -5652,7 +5712,7 @@ object QuizRepository {
                 total = orderedResults.size,
                 correct = correctCount,
                 timestamp = now,
-                durationSeconds = (prior?.durationSeconds ?: 0) + ((now - startedAt) / 1000L).toInt().coerceAtLeast(0),
+                durationSeconds = (orderedResults.sumOf { it.elapsedMs ?: 0L } / 1000L).toInt().coerceAtLeast(0),
                 autoSubmitted = false,
                 startedAt = prior?.startedAt ?: startedAt,
                 questionResults = orderedResults,
@@ -6747,7 +6807,7 @@ object QuizRepository {
             .putBoolean(KEY_CARD_ANIMATION_ENABLED, cardAnimationEnabled)
             .putBoolean(KEY_SHIROHA_MODE_ENABLED, shirohaModeEnabled)
             .putBoolean(KEY_TABLET_SIDE_NAVIGATION_ENABLED, tabletSideNavigationEnabled)
-            .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED, phoneInkAnnotationsEnabled)
+            .putBoolean(KEY_PHONE_INK_ANNOTATIONS_ENABLED_V2, phoneInkAnnotationsEnabled)
             .putString(KEY_QUESTION_FONT_SIZE_MODE, questionFontSizeMode)
             .putString(KEY_OPTION_FONT_SIZE_MODE, optionFontSizeMode)
             .putBoolean(KEY_COMPACT_OPTIONS_ENABLED, compactOptionsEnabled)

@@ -6,6 +6,14 @@ internal data class StudyMetrics(val practice: Int, val exams: Int, val timeMs: 
 internal val StudyRecord.isExamRecord: Boolean
     get() = source.contains("考试") || (source in listOf("web", "web-backup", "") && title.contains("考试"))
 
+/** Practice duration prefers summed per-question active answering time over session wall-clock span. */
+internal fun StudyRecord.effectiveDurationSeconds(): Int? {
+    val stored = durationSeconds ?: return null
+    if (isExamRecord) return stored
+    val times = questionResults.mapNotNull { it.elapsedMs?.takeIf { ms -> ms > 0 } }
+    return if (times.isEmpty()) stored else (times.sum() / 1000L).toInt()
+}
+
 internal fun studyMetrics(records: List<StudyRecord>, ids: Set<String>, keys: Set<Pair<String, String>>?, all: Boolean): StudyMetrics {
     val sessions = studySessions(records, ids, keys, all)
     val timed = sessions.flatMap { it.answers }.filter { it.ms != null }
@@ -27,8 +35,14 @@ internal data class Attempt(val record: StudyRecord, val position: Int, val resu
 
 internal class StudySession(val record: StudyRecord, val answers: List<Attempt>, val whole: Boolean) {
     val day = java.time.Instant.ofEpochMilli(record.timestamp).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
-    val duration = if (whole && record.durationSeconds != null) record.durationSeconds * 1000L
-                   else answers.sumOf { it.result.elapsedMs ?: 0L }
+    private val questionTimeSum: Long? =
+        answers.mapNotNull { it.result.elapsedMs?.takeIf { ms -> ms > 0 } }.takeIf { it.isNotEmpty() }?.sum()
+    val duration = when {
+        record.isExamRecord && whole && record.durationSeconds != null -> record.durationSeconds * 1000L
+        questionTimeSum != null -> questionTimeSum
+        whole && record.durationSeconds != null -> record.durationSeconds * 1000L
+        else -> 0L
+    }
     val scoreRate = if (whole && record.earnedScore != null && (record.totalScore ?: 0.0) > 0)
         record.earnedScore * 100 / record.totalScore!! else null
 }

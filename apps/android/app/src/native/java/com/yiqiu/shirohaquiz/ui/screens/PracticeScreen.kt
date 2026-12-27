@@ -531,6 +531,50 @@ fun PracticeScreen(
             return
         }
 
+        if (QuizRepository.isVariantSubPractice) {
+            GlassCard(contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isPracticeRunning) "举一反三加练中 · 原练习已暂存" else "原练习暂存中",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = if (isPracticeRunning) {
+                                "当前为独立加练，练完或点此返回均可恢复原进度" +
+                                    QuizRepository.variantSuspendedSourceLabel?.let { "（原：$it）" }.orEmpty()
+                            } else {
+                                "原练习进度与草稿已保留，可随时恢复继续作答。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    ActionPillButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        text = if (isPracticeRunning) "返回原练习" else "恢复原练习",
+                        primary = true,
+                        modifier = Modifier.height(40.dp),
+                        onClick = {
+                            if (!QuizRepository.returnToSuspendedPractice()) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "原练习题序已变化，未能自动恢复；已答题目仍保留在刷题记录中。",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
         if (QuizRepository.practiceQuestions.isEmpty()) {
             var confirmNew by remember { mutableStateOf(false) }
             var showAiPicker by remember { mutableStateOf(false) }
@@ -1298,8 +1342,30 @@ fun PracticeScreen(
                         QuizRepository.completePracticeSession()
                         onOpenRecords()
                     },
-                    onExit = { QuizRepository.completePracticeSession() }
+                    onExit = { QuizRepository.completePracticeSession() },
+                    onReturnToOriginal = if (QuizRepository.isVariantSubPractice) {
+                        {
+                            if (!QuizRepository.returnToSuspendedPractice()) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "原练习题序已变化，未能自动恢复；已答题目仍保留在刷题记录中。",
+                                    android.widget.Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } else null
                 )
+            }
+
+            val portraitBreathingGapDp = portraitOptionBreathingGapDp(
+                screenWidthDp = configuration.screenWidthDp,
+                isLandscapeTwoPane = isLandscapeTwoPane,
+                inkVisible = showInkOnDevice,
+                budgetPx = practiceCardBudget,
+                density = LocalDensity.current.density
+            )
+            if (portraitBreathingGapDp > 0f) {
+                Spacer(Modifier.height(portraitBreathingGapDp.dp))
             }
 
             QuestionInkToolbar(questionInk, showForDevice = showInkOnDevice)
@@ -3574,7 +3640,8 @@ private fun PracticeCompletionCard(
     correct: Int,
     onRestart: () -> Unit,
     onOpenRecords: () -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    onReturnToOriginal: (() -> Unit)? = null
 ) {
     val accuracy = if (scoredAnswered == 0) 0 else correct * 100 / scoredAnswered
     GlassCard {
@@ -3585,7 +3652,7 @@ private fun PracticeCompletionCard(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "本轮练习完成",
+                    text = if (onReturnToOriginal != null) "举一反三加练完成" else "本轮练习完成",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -3607,16 +3674,29 @@ private fun PracticeCompletionCard(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            ActionPillButton(
-                icon = Icons.Rounded.PlayArrow,
-                text = "再练一组",
-                primary = true,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(42.dp),
-                fillWidthContent = true,
-                onClick = onRestart
-            )
+            if (onReturnToOriginal != null) {
+                ActionPillButton(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                    text = "返回原练习",
+                    primary = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp),
+                    fillWidthContent = true,
+                    onClick = onReturnToOriginal
+                )
+            } else {
+                ActionPillButton(
+                    icon = Icons.Rounded.PlayArrow,
+                    text = "再练一组",
+                    primary = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp),
+                    fillWidthContent = true,
+                    onClick = onRestart
+                )
+            }
             ActionPillButton(
                 icon = Icons.AutoMirrored.Rounded.TextSnippet,
                 text = "查看记录",

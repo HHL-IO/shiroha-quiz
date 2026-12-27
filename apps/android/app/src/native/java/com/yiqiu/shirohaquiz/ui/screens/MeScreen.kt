@@ -166,7 +166,7 @@ fun MeScreen(
                 FeaturePlanStrip(
                     icon = Icons.Rounded.Tune,
                     title = "刷题偏好",
-                    desc = "答题方式、组题与切题设置。",
+                    desc = "答题方式、手写批注与切题设置。",
                     onClick = onOpenPracticePreference
                 )
                 Spacer(Modifier.height(ShirohaSpacing.Xs))
@@ -558,7 +558,7 @@ fun AppearancePreferenceScreen(
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
                 title = "手写批注",
-                desc = "练习和考试中显示工具与笔迹，关闭后保留已有批注。",
+                desc = "练习和考试中显示批注工具栏与手写草稿区（默认关闭），关闭后保留已有批注。",
                 checked = QuizRepository.phoneInkAnnotationsEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
             )
@@ -877,6 +877,13 @@ fun PracticePreferenceScreen(
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(12.dp))
+            PreferenceSwitchRow(
+                title = "手写批注与草稿区",
+                desc = "练习和考试中显示批注工具栏与手写草稿区（默认关闭）。开启后在题目上方点「✎ 触控笔批注」书写。",
+                checked = QuizRepository.phoneInkAnnotationsEnabled,
+                onCheckedChange = { enabled -> QuizRepository.setPhoneInkAnnotationsEnabled(context, enabled) }
             )
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(

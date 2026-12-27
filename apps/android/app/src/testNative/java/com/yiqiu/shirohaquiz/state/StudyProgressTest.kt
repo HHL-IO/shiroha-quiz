@@ -319,4 +319,91 @@ class StudyProgressTest {
         assertTrue(answers.medianTime()!! < stats.meanMs!!)
         assertEquals(30, quiz.filterProgress(quiz.activePracticePoolSources(), 2).size)
     }
+
+    @Test fun inkAnnotationsDefaultOffDespiteLegacyPrefAndTogglePersists() {
+        seed()
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("shiroha_quiz_native", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("phone_ink_annotations_enabled", true).commit()
+        quiz.resetForTesting()
+        quiz.init(context)
+        assertFalse(quiz.phoneInkAnnotationsEnabled)
+        quiz.setPhoneInkAnnotationsEnabled(context, true)
+        assertTrue(quiz.phoneInkAnnotationsEnabled)
+        quiz.resetForTesting()
+        quiz.init(context)
+        assertTrue(quiz.phoneInkAnnotationsEnabled)
+        quiz.setPhoneInkAnnotationsEnabled(context, false)
+        quiz.resetForTesting()
+        quiz.init(context)
+        assertFalse(quiz.phoneInkAnnotationsEnabled)
+    }
+
+    @Test fun variantSubPracticeKeepsOriginalRoundSeparateAndResumable() {
+        seed()
+        val bank = quiz.banks.first()
+        val baseQ = bank.questions.first()
+        val originals = listOf("q1", "q2", "q3").map { baseQ.copy(id = it, number = it) }
+        quiz.banks[0] = bank.copy(questions = originals)
+        val sources = originals.map { PracticeQuestionSource(bank.id, bank.name, bank.groupName, it) }
+        assertTrue(quiz.startPracticeSession(3, setOf(QuestionType.SINGLE),
+            sourceItems = sources, sourceLabel = "原练习测试", randomize = false))
+        quiz.toggleAnswer("A", false)
+        quiz.submitPracticeQuestion()
+        quiz.nextQuestion()
+        quiz.toggleAnswer("B", false)
+        assertEquals(1, quiz.practiceIndex)
+        assertEquals(listOf("B"), quiz.selectedAnswer)
+
+        val variants = listOf("v1", "v2").map { baseQ.copy(id = it, number = it) }
+        val variantSources = variants.map { PracticeQuestionSource(bank.id, bank.name, bank.groupName, it) }
+        assertTrue(quiz.startVariantSubPractice(variantSources, "举一反三：考点X"))
+        assertTrue(quiz.isVariantSubPractice)
+        assertEquals(listOf("v1", "v2"), quiz.practiceQuestions.map { it.id })
+        quiz.toggleAnswer("A", false)
+        quiz.submitPracticeQuestion()
+
+        assertTrue(quiz.returnToSuspendedPractice())
+        assertFalse(quiz.isVariantSubPractice)
+        assertEquals(listOf("q1", "q2", "q3"), quiz.practiceQuestions.map { it.id })
+        assertEquals(1, quiz.practiceIndex)
+        assertEquals(listOf("B"), quiz.selectedAnswer)
+        assertEquals(1, quiz.practiceAnswerResults.size)
+        assertTrue(quiz.practiceAnswerResults.values.none { it.question.id in listOf("v1", "v2") })
+
+        quiz.submitPracticeQuestion()
+        quiz.completePracticeSession()
+        val originalRecords = quiz.studyRecords.filter { it.title == "原练习测试" }
+        assertEquals(1, originalRecords.size)
+        assertEquals(2, originalRecords.single().total)
+    }
+
+    @Test fun normalStartClearsVariantSuspendedRound() {
+        seed()
+        assertTrue(quiz.startPracticeSession(2, setOf(QuestionType.SINGLE)))
+        val bank = quiz.banks.first()
+        val v = bank.questions.first().copy(id = "vx")
+        assertTrue(quiz.startVariantSubPractice(
+            listOf(PracticeQuestionSource(bank.id, bank.name, bank.groupName, v)), "举一反三"))
+        assertTrue(quiz.isVariantSubPractice)
+        assertTrue(quiz.startPracticeSession(1, setOf(QuestionType.SINGLE), randomize = false))
+        assertFalse(quiz.isVariantSubPractice)
+    }
+
+    @Test fun practiceStudyTimePrefersQuestionElapsedOverWallClock() {
+        val q1 = Question(id = "tq1", type = QuestionType.SINGLE, question = "题1",
+            options = listOf(Option("A", "甲")), answer = listOf("A"))
+        val q2 = q1.copy(id = "tq2", question = "题2")
+        val results = listOf(
+            StudyQuestionResult(q1, listOf("A"), correct = true, answerText = "A", elapsedMs = 20_000L),
+            StudyQuestionResult(q2, listOf("A"), correct = true, answerText = "A", elapsedMs = 40_000L)
+        )
+        val rec = StudyRecord("r1", "a", "库a", "练习", "测试练习", 2, 2, 1_000_000L,
+            durationSeconds = 138076, questionResults = results)
+        assertEquals(60_000L, studyMetrics(listOf(rec), setOf("a"), null, true).timeMs)
+        assertEquals(60, rec.effectiveDurationSeconds())
+        val legacy = rec.copy(questionResults = results.map { it.copy(elapsedMs = null) })
+        assertEquals(138076_000L, studyMetrics(listOf(legacy), setOf("a"), null, true).timeMs)
+        assertEquals(138076, legacy.effectiveDurationSeconds())
+    }
 }

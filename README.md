@@ -12,7 +12,7 @@
 
 <p>
   <a href="https://github.com/HHL-IO/shiroha-quiz/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v0.9.29--plus-3D6096?style=flat-square&logo=android&logoColor=white" alt="Release">
+    <img src="https://img.shields.io/badge/Release-v0.9.30--plus-3D6096?style=flat-square&logo=android&logoColor=white" alt="Release">
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin Jetpack Compose">
@@ -38,7 +38,7 @@
 ---
 
 > [!IMPORTANT]
-> **当前发布版本：`v0.9.29-plus`**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 独立维护）
+> **当前发布版本：`v0.9.30-plus`**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 独立维护）
 >
 > - 前往 **[GitHub Releases 下载最新签名正式版 APK](https://github.com/HHL-IO/shiroha-quiz/releases/latest)**（固定个人签名，后续版本可无痛覆盖更新）。
 > - 使用独立包名 `com.reqir.shirohaquiz.plus`，可与原版 **Shiroha Quiz** 双开共存，且 **完整兼容原版备份 JSON/ZIP 格式**。
@@ -60,7 +60,7 @@
 - **AI 题库整理与智能重排**：根据语义自动归纳章节、补全知识点与难度标签、识别疑似重复题，并按由浅入深逻辑重排题序（不篡改原题干、选项与答案）。
 - **按题库独立的 AI 薄弱点诊断**：结合错题次数、连对进度、单题耗时与个人错因笔记，按「全部 / 练习范围 / 指定题库」分别存储与自动切换展示诊断报告，并支持一键发起靶向乱序刷题。
 - **AI 智能临时选题**：在 **练习设置页** 与 **错题本** 中直接告诉 AI 你的要求（如「从简单到难排序」「按知识点归类」），可选开关 **结合该范围的错题诊断报告**，生成仅本轮有效的临时题序，绝不覆盖源题库。
-- **AI 举一反三变式题**：针对任意已提交题目或诊断出的薄弱模块生成同类变式题，支持换一批、看答案、收入题库与立刻加练。
+- **AI 举一反三变式题**：针对任意已提交题目或诊断出的薄弱模块生成同类变式题，支持换一批、看答案与收入题库；「立刻刷」采用**独立加练模式**，自动暂存当前练习进度（题序、已答、草稿与计时），练完或点「返回原练习」即可无缝回到原题，不会中断原练习。
 - **统一「问 AI」多轮问答**：任意作答阶段均可拉起底部问答框，内置常用快捷语（点击或发送后自动收起），当前题目内保留对话记录，横竖屏旋转不再丢失 AI 解析草稿，并支持将满意的解析一键保存到题库。
 
 ### 📝 错题本与背题强化
@@ -69,10 +69,12 @@
 - **错题随机乱序排序**：支持随机洗牌排序与一键乱序刷题，避免反复复习产生位置记忆。
 - **背题模式 Anki 闪卡遮罩**：默认遮罩答案自测，点击翻面后支持「未记住 / 模糊 / 已记住」三档记忆自评，自动联动错题复习状态。
 - **高效精简的刷题操作**：练习中支持删题、移出错题本、回退重选、选项震动反馈（默认开启）；答题卡并入顶部 `第 X / Y 题` 标签，界面更清爽。
+- **学习时长真实计时**：累计学习与记录用时按逐题有效作答计时统计，不把提交后看解析、问 AI、切出页面或锁屏后台的墙钟时间算进去（考试保留倒计时口径）。
+- **手写批注可控默认关**：手写批注与草稿区默认关闭，可在「我的 → 刷题偏好」或「外观偏好」一键开启，开启时支持触控笔与区域草稿。
 
 ### 📱 平板横屏双栏与手机适配
 
-- **宽屏横屏自适应**：平板横屏自动切换左侧竖排 `NavigationRail` 与左右双栏练习布局（左侧作答，右侧切题与解析/AI 辅助），竖屏保留拇指易触达的底部操作栏。
+- **宽屏横屏自适应**：平板横屏自动切换左侧竖排 `NavigationRail` 与左右双栏练习布局（左侧作答，右侧切题与解析/AI 辅助），竖屏保留拇指易触达的底部操作栏，并将题目与选项置于更适合手指点选的黄金触达区。
 - **手机端布局优化**：修复小屏选项排版与字体缩放，阅读与点击更舒适。
 - **导航细节打磨**：底部导航顺序优化为 **首页 → 练习 → 分析 → 导入 → 我的**，并新增轻量弹性跳动与微光扩散点击微动画装饰。
 
@@ -85,7 +87,7 @@
 
 ## 🆚 与原版核心对比
 
-| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.29-plus`) |
+| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.30-plus`) |
 | :--- | :--- | :--- |
 | **题库整理 & AI 排序** | 支持批量补解析 / 导入重构 | 新增知识点标签、难度归纳、查重与智能重排 |
 | **薄弱点诊断** | 基础学习分析统计 | 新增 AI 薄弱点诊断报告，按题库独立存储与切换 |

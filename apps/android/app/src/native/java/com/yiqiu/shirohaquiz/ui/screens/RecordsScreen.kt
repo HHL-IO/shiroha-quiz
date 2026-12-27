@@ -1,6 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
 import com.yiqiu.shirohaquiz.ui.components.shirohaNoRippleClickable
+import com.yiqiu.shirohaquiz.state.effectiveDurationSeconds
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -548,7 +549,7 @@ private fun meaningfulRecordTitle(record: StudyRecord): String? {
 }
 
 private fun recordFooterText(record: StudyRecord): String {
-    val duration = record.durationSeconds?.let { "用时 ${formatDuration(it)}" }
+    val duration = record.effectiveDurationSeconds()?.let { "用时 ${formatDuration(it)}" }
     val detail = if (record.questionResults.isNotEmpty()) "点击查看详情" else "仅保留摘要"
     return listOfNotNull(duration, detail).joinToString(" · ")
 }

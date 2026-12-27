@@ -199,6 +199,11 @@ internal fun VariantQuestionsSheet(
             }
 
             if (variants.isNotEmpty()) {
+                Text(
+                    "「立刻刷」为独立加练：当前练习进度会自动暂存，练完可一键返回原练习。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,12 +240,9 @@ internal fun VariantQuestionsSheet(
                                     question = q
                                 )
                             }
-                            val started = QuizRepository.startPracticeSession(
-                                questionCount = sources.size,
-                                allowedTypes = sources.map { it.question.type }.toSet(),
-                                sourceItems = sources,
-                                sourceLabel = "举一反三：$topicLabel",
-                                randomize = false
+                            val started = QuizRepository.startVariantSubPractice(
+                                sources = sources,
+                                sourceLabel = "举一反三：$topicLabel"
                             )
                             onDismiss()
                             if (started) onStartPractice()

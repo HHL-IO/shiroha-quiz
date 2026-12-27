@@ -202,3 +202,21 @@ internal fun AskDialog(
         }
     }
 }
+
+/**
+ * Extra top spacing (dp) for the question card on tablet portrait when ink tools are hidden.
+ * Restores and slightly improves the downward offset that the hidden ink toolbar used to provide,
+ * keeping options in the lower-middle thumb reach zone instead of hugging the top of a tall screen.
+ * Returns 0 on phones, landscape two-pane, ink-enabled mode, or unmeasured budgets.
+ */
+internal fun portraitOptionBreathingGapDp(
+    screenWidthDp: Int,
+    isLandscapeTwoPane: Boolean,
+    inkVisible: Boolean,
+    budgetPx: Int,
+    density: Float
+): Float {
+    if (isLandscapeTwoPane || inkVisible || screenWidthDp < 600 || budgetPx <= 0 || density <= 0f) return 0f
+    val budgetDp = budgetPx / density
+    return (budgetDp * 0.12f).coerceIn(0f, 120f)
+}
