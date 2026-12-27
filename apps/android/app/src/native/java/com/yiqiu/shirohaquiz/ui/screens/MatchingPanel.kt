@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.state.QuizRepository as quiz
+import com.yiqiu.shirohaquiz.ui.components.AnalysisRichText
 import com.yiqiu.shirohaquiz.ui.components.MathText
 
 internal data class MatchingChoice(val key: String, val label: String, val text: String)
@@ -81,14 +82,14 @@ internal fun MatchingPanel(
                             else -> "错误 · "
                         }
                         Text(verdict + "答案 " + (correct?.label ?: "待补充"))
-                        if (q.analysis.isNotBlank()) MathText(q.analysis, style = style)
+                        if (q.analysis.isNotBlank()) AnalysisRichText(q.analysis, style = style)
                     }
                 }
             }
         }
         if (current.commonAnalysis.isNotBlank() && (recite || if (exam) quiz.examFinished
                 else indexes.all { quiz.practiceResultCorrectAt(it) != null })) {
-            MathText("公共解析\n${current.commonAnalysis}", style = style)
+            AnalysisRichText("公共解析\n${current.commonAnalysis}", style = style)
         }
     }
 }

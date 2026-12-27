@@ -125,6 +125,67 @@ class JavaCodeFormatterTest {
     }
 
     @Test
+    fun analysisProseIsNotAutoDetectedOrReformattedIntoCodeCard() {
+        // 模拟截图中的解析：中英混排里出现 interface/public/abstract 等关键字，
+        // 解析模式不得把它判成代码块并重排，整段必须原样保留。
+        val raw = "选D。接口可以多继承（interface A extends B, C)，D错。A对：接口没有构造方法，不能new；B对：接口方法默认public abstract；C对：接口属性默认public static final常量。"
+        val segs = JavaCodeFormatter.splitAnalysisSegments(raw)
+        assertEquals(1, segs.size)
+        val prose = segs.single() as RichTextSegment.Prose
+        assertEquals(raw, prose.text)
+    }
+
+    @Test
+    fun analysisFencedCodeIsKeptVerbatimWithoutReformatting() {
+        val raw = "解析：\n```java\nclass A{int x=1;}\n```\n可见不会重排。"
+        val segs = JavaCodeFormatter.splitAnalysisSegments(raw)
+        assertEquals(3, segs.size)
+        assertEquals("解析：", (segs[0] as RichTextSegment.Prose).text)
+        val code = segs[1] as RichTextSegment.Code
+        assertFalse(code.code.contains("```"))
+        // 解析模式只去掉围栏标记，不做缩进/换行重排
+        assertEquals("class A{int x=1;}", code.code)
+        assertEquals("java", code.language)
+        assertEquals("可见不会重排。", (segs[2] as RichTextSegment.Prose).text)
+    }
+
+    @Test
+    fun analysisInlineHighlightColorsKeywordsInMixedProse() {
+        val raw = "A 对：接口方法默认 public abstract；接口属性默认 public static final 常量，不能 new。"
+        val spans = JavaCodeFormatter.findInlineCodeHighlights(raw)
+        val keywords = spans.filter { it.kind == InlineCodeKind.KEYWORD }.map { raw.substring(it.start, it.end) }
+        assertEquals(listOf("public", "abstract", "public", "static", "final", "new"), keywords)
+        // 所有区间都落在原文内且不重叠
+        var lastEnd = 0
+        for (span in spans) {
+            assertTrue(span.start >= lastEnd)
+            assertTrue(span.end <= raw.length)
+            lastEnd = span.end
+        }
+    }
+
+    @Test
+    fun analysisInlineHighlightKeepsUrlsApostrophesAndUnclosedQuotesUntouched() {
+        val raw = "详见 https://example.com/a//b 或 don't，字符串 \"hello\" 与注释 // 说明，未闭合 \"引号"
+        val spans = JavaCodeFormatter.findInlineCodeHighlights(raw)
+        val comments = spans.filter { it.kind == InlineCodeKind.COMMENT }.map { raw.substring(it.start, it.end) }
+        assertEquals(listOf("// 说明，未闭合 \"引号"), comments)
+        val strings = spans.filter { it.kind == InlineCodeKind.STRING }.map { raw.substring(it.start, it.end) }
+        assertEquals(listOf("\"hello\""), strings)
+        assertTrue(spans.none { it.kind == InlineCodeKind.CHAR })
+    }
+
+    @Test
+    fun analysisInlineHighlightColorsAnnotationsAndSkipsEmailAtSign() {
+        val raw = "@Override public void run() {} 联系 user@example.com"
+        val spans = JavaCodeFormatter.findInlineCodeHighlights(raw)
+        val annotations = spans.filter { it.kind == InlineCodeKind.ANNOTATION }.map { raw.substring(it.start, it.end) }
+        assertEquals(listOf("@Override"), annotations)
+        val keywords = spans.filter { it.kind == InlineCodeKind.KEYWORD }.map { raw.substring(it.start, it.end) }
+        assertEquals(listOf("public", "void"), keywords)
+    }
+
+    @Test
     fun formatIsIdempotentAndPreservesNonWhitespaceOnRealBankSnippets() {
         val samples = listOf(
             "public class Main{ public static void main(String args[]) { one: two: for(int i=0; i<3; i++) { three: for(int j=10; j<30; j+=10) { System.out.println(i+j); if(i>0) break one; } } } }",

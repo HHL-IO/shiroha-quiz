@@ -82,6 +82,7 @@ class WrongBookShuffleTest {
         QuizRepository.init(context)
         assertTrue(QuizRepository.wrongBookShuffleEnabled)
         assertEquals("RANDOM", QuizRepository.normalizeRememberedWrongBookSort("RANDOM"))
+        assertEquals("EARLIEST_WRONG", QuizRepository.normalizeRememberedWrongBookSort("EARLIEST_WRONG"))
         assertEquals("RECENT_WRONG", QuizRepository.normalizeRememberedWrongBookSort("UNKNOWN"))
     }
 }

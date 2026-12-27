@@ -83,8 +83,9 @@ private enum class WrongBookFilter(val label: String) {
     ALL("全部")
 }
 
-private enum class WrongBookSort(val label: String) {
+internal enum class WrongBookSort(val label: String) {
     RECENT_WRONG("最近错"),
+    EARLIEST_WRONG("最早错"),
     WRONG_COUNT("错误次数"),
     MASTERY("掌握程度"),
     RANDOM("随机乱序")
@@ -244,7 +245,7 @@ fun WrongBookScreen(
     val filteredEntries = remember(masteryFilteredEntries, selectedTypes, sort, advancedReviewSettingsEnabled, shuffleSeed) {
         masteryFilteredEntries
             .filter { entry -> !advancedReviewSettingsEnabled || entry.question.type in selectedTypes }
-            .sortBy(sort, shuffleSeed)
+            .orderedByWrongBookSort(sort, shuffleSeed)
     }
     val reviewCandidates = filteredEntries.filter {
         it.status != WrongStatus.MASTERED.label && !QuizRepository.isQuestionSlashed(it.bankId, it.question)
@@ -1174,9 +1175,13 @@ private fun List<WrongQuestionEntry>.filterBy(filter: WrongBookFilter): List<Wro
     }
 }
 
-private fun List<WrongQuestionEntry>.sortBy(sort: WrongBookSort, shuffleSeed: Long): List<WrongQuestionEntry> {
+internal fun List<WrongQuestionEntry>.orderedByWrongBookSort(
+    sort: WrongBookSort,
+    shuffleSeed: Long = 0L
+): List<WrongQuestionEntry> {
     return when (sort) {
         WrongBookSort.RECENT_WRONG -> sortedByDescending { it.lastWrongAt }
+        WrongBookSort.EARLIEST_WRONG -> sortedBy { it.lastWrongAt }
         WrongBookSort.WRONG_COUNT -> sortedWith(compareByDescending<WrongQuestionEntry> { it.wrongCount }.thenByDescending { it.lastWrongAt })
         WrongBookSort.MASTERY -> sortedWith(compareBy<WrongQuestionEntry> { statusRank(it.status) }.thenByDescending { it.wrongCount })
         WrongBookSort.RANDOM -> shuffled(java.util.Random(shuffleSeed))

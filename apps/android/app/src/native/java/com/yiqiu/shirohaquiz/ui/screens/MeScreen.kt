@@ -569,7 +569,7 @@ fun AppearancePreferenceScreen(
             Spacer(Modifier.height(12.dp))
             PreferenceSwitchRow(
                 title = "代码块智能排版",
-                desc = "自动识别题干、选项、解析与问 AI 中的代码，按缩进、等宽字体与语法高亮分块显示，支持 ```java 围栏；不改动题库原文。",
+                desc = "自动识别题干与选项中的代码，按缩进、等宽字体与语法高亮分块显示；解析与问 AI 只做原位语法着色、不改排版。支持 ```java 围栏，不改动题库原文。",
                 checked = QuizRepository.codeBlockAutoFormatEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setCodeBlockAutoFormatEnabled(context, enabled) }
             )

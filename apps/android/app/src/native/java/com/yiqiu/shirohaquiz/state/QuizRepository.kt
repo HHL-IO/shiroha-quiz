@@ -6716,6 +6716,7 @@ object QuizRepository {
         "WRONG_COUNT" -> "WRONG_COUNT"
         "MASTERY" -> "MASTERY"
         "RANDOM" -> "RANDOM"
+        "EARLIEST_WRONG" -> "EARLIEST_WRONG"
         else -> "RECENT_WRONG"
     }
 

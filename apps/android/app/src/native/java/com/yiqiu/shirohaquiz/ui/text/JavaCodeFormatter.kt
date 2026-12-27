@@ -8,6 +8,12 @@ sealed class RichTextSegment {
     data class Code(val code: String, val language: String = "java") : RichTextSegment()
 }
 
+/** 说明文字原位语法着色时使用的 token 类别。 */
+enum class InlineCodeKind { KEYWORD, STRING, CHAR, COMMENT, ANNOTATION }
+
+/** 原文中的一段待着色 token，区间为左闭右开 [start, end)。 */
+data class InlineCodeSpan(val start: Int, val end: Int, val kind: InlineCodeKind)
+
 /**
  * Java 代码自动切分与格式化引擎（纯 JVM，无 Android 依赖）。
  *
@@ -58,6 +64,8 @@ object JavaCodeFormatter {
     )
     private val NUMBER_LINE_PREFIX_RE = Regex("""(?:^|[\s。；])(\d+)\.\s*$""")
     private val FENCE_OPEN_RE = Regex("""```([A-Za-z0-9_+#-]*)[ \t]*\n""")
+    private val FENCE_LINE_RE = Regex("""^\s*(`{3,}|~{3,})\s*([A-Za-z0-9_+#-]*)\s*$""")
+    private const val MAX_INLINE_STRING_LENGTH = 400
 
     private enum class TokenKind { ID, NUM, STR, CHAR, COMMENT, OP, PUNCT, TEXT }
 
@@ -104,6 +112,148 @@ object JavaCodeFormatter {
             result.addAll(parsePlainSegment(text.substring(cursor), autoDetect))
         }
         return result
+    }
+
+    /**
+     * 解析 / 问 AI 等「说明文字」专用切分：
+     * - 不自动识别拍平代码、不做缩进重排或断行，除显式围栏标记外所有字符原样保留；
+     * - 显式 ``` / ~~~ 围栏去掉标记后，代码内容按原文放进 [RichTextSegment.Code]（不调用 [format]）。
+     *
+     * 这样解析里的说明文字（例如「接口方法默认 public abstract」）不会被误判成代码块而重排，
+     * 显式围栏中的代码也不会被悄悄改动缩进或空白。
+     */
+    fun splitAnalysisSegments(rawText: String): List<RichTextSegment> {
+        val text = rawText.replace("\r\n", "\n").replace('\r', '\n')
+        if (text.isBlank()) return emptyList()
+        val lines = text.split("\n")
+        val out = ArrayList<RichTextSegment>()
+        val prose = StringBuilder()
+
+        fun flushProse() {
+            val trimmed = prose.toString().trim()
+            if (trimmed.isNotEmpty()) out.add(RichTextSegment.Prose(trimmed))
+            prose.setLength(0)
+        }
+
+        var i = 0
+        while (i < lines.size) {
+            val open = matchFenceLine(lines[i])
+            if (open == null) {
+                if (prose.isNotEmpty()) prose.append('\n')
+                prose.append(lines[i])
+                i++
+                continue
+            }
+            flushProse()
+            val fenceMarker = open.first
+            val language = open.second
+            i++
+            val codeLines = ArrayList<String>()
+            while (i < lines.size) {
+                val close = matchFenceLine(lines[i])
+                if (close != null && close.second.isEmpty() && close.first[0] == fenceMarker[0]) {
+                    i++
+                    break
+                }
+                codeLines.add(lines[i])
+                i++
+            }
+            // 未闭合的围栏也把剩余内容按代码展示
+            val code = codeLines.joinToString("\n").trim('\n')
+            if (code.isNotEmpty()) {
+                out.add(RichTextSegment.Code(code, language.ifBlank { "java" }))
+            }
+        }
+        flushProse()
+        return out
+    }
+
+    /**
+     * 找出说明文字中需要按 Java 语法着色的 token 范围（仅返回范围，不改动任何字符）。
+     *
+     * 解析里常见「A 对：接口方法默认 public abstract」这类中英混排，直接原地着色关键字、
+     * 字符串、字符字面量、注释与注解即可；不需要判断整段是否是代码，因此不会误排版、
+     * 不会重排换行，也不会把说明文字变成等宽代码块。数字不着色，避免给普通中文里的数字染色。
+     */
+    fun findInlineCodeHighlights(text: String): List<InlineCodeSpan> {
+        val spans = ArrayList<InlineCodeSpan>()
+        val n = text.length
+        var i = 0
+        while (i < n) {
+            val ch = text[i]
+            when {
+                ch == '/' && i + 1 < n && text[i + 1] == '/' -> {
+                    val prev = text.getOrNull(i - 1)
+                    // 仅行首、空白后或左括号后的 // 视为注释，避免把 https:// 染成注释
+                    if (prev == null || prev.isWhitespace() || prev == '(' || prev == '（') {
+                        var end = text.indexOf('\n', i)
+                        if (end < 0) end = n
+                        spans.add(InlineCodeSpan(i, end, InlineCodeKind.COMMENT))
+                        i = end
+                    } else {
+                        i++
+                    }
+                }
+
+                ch == '/' && i + 1 < n && text[i + 1] == '*' -> {
+                    val close = text.indexOf("*/", i + 2)
+                    if (close >= 0) {
+                        spans.add(InlineCodeSpan(i, close + 2, InlineCodeKind.COMMENT))
+                        i = close + 2
+                    } else {
+                        i++
+                    }
+                }
+
+                ch == '"' -> {
+                    var j = i + 1
+                    while (j < n && text[j] != '\n') {
+                        if (text[j] == '\\') {
+                            j += 2
+                            continue
+                        }
+                        if (text[j] == '"') break
+                        j++
+                    }
+                    if (j < n && text[j] == '"' && j - i <= MAX_INLINE_STRING_LENGTH) {
+                        spans.add(InlineCodeSpan(i, j + 1, InlineCodeKind.STRING))
+                        i = j + 1
+                    } else {
+                        i++
+                    }
+                }
+
+                ch == '\'' -> {
+                    var j = i + 1
+                    if (j < n && text[j] == '\\') j += 2 else if (j < n) j++
+                    // 只认 'a' / '\n' 这类单字符字面量，避免把英文撇号当成代码
+                    if (j < n && text[j] == '\'' && j - i <= 8) {
+                        spans.add(InlineCodeSpan(i, j + 1, InlineCodeKind.CHAR))
+                        i = j + 1
+                    } else {
+                        i++
+                    }
+                }
+
+                ch == '@' && i + 1 < n && isInlineIdentStart(text[i + 1]) && isAnnotationBoundary(text, i) -> {
+                    var j = i + 2
+                    while (j < n && isInlineIdentPart(text[j])) j++
+                    spans.add(InlineCodeSpan(i, j, InlineCodeKind.ANNOTATION))
+                    i = j
+                }
+
+                isInlineIdentStart(ch) -> {
+                    var j = i + 1
+                    while (j < n && isInlineIdentPart(text[j])) j++
+                    val word = text.substring(i, j)
+                    if (word in KEYWORDS) spans.add(InlineCodeSpan(i, j, InlineCodeKind.KEYWORD))
+                    i = j
+                }
+
+                else -> i++
+            }
+        }
+        return spans
     }
 
     /**
@@ -565,6 +715,21 @@ object JavaCodeFormatter {
 
     private fun isAsciiLetter(ch: Char): Boolean = ch in 'a'..'z' || ch in 'A'..'Z'
     private fun isAsciiAlnum(ch: Char): Boolean = isAsciiLetter(ch) || ch in '0'..'9'
+
+    private fun matchFenceLine(line: String): Pair<String, String>? {
+        val match = FENCE_LINE_RE.matchEntire(line) ?: return null
+        return match.groupValues[1] to match.groupValues[2]
+    }
+
+    private fun isInlineIdentStart(ch: Char): Boolean =
+        ch in 'a'..'z' || ch in 'A'..'Z' || ch == '_' || ch == '$'
+
+    private fun isInlineIdentPart(ch: Char): Boolean = isInlineIdentStart(ch) || ch in '0'..'9'
+
+    private fun isAnnotationBoundary(text: String, at: Int): Boolean {
+        val prev = text.getOrNull(at - 1) ?: return true
+        return prev.isWhitespace() || prev == '(' || prev == '（' || prev == '{'
+    }
 
     private fun isCjkChar(ch: Char?): Boolean {
         ch ?: return false

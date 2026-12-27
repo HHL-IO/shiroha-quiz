@@ -127,6 +127,7 @@ import com.yiqiu.shirohaquiz.state.QuestionCheckResult
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
+import com.yiqiu.shirohaquiz.ui.components.AnalysisRichText
 import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.QuestionInkToolbar
@@ -1954,7 +1955,7 @@ fun PracticeScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(4.dp))
-                CodeRichText(
+                AnalysisRichText(
                     text = formattedAnalysis,
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -2331,7 +2332,7 @@ private fun PracticeLandscapeRightPane(
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
-                    CodeRichText(
+                    AnalysisRichText(
                         text = panel.analysisText,
                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -4885,7 +4886,7 @@ private fun SingleQuestionAiConversationCard(messages: List<SingleQuestionAiChat
                         shape = RoundedCornerShape(14.dp),
                         color = if (message.isUser) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite78
                     ) {
-                        CodeRichText(
+                        AnalysisRichText(
                             text = formatAnalysisForDisplay(message.content),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
@@ -4948,7 +4949,7 @@ private fun SingleQuestionAiResultCard(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            MathText(
+            AnalysisRichText(
                 text = formatAnalysisForDisplay(result.analysis),
                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
