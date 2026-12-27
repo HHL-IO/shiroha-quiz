@@ -194,6 +194,8 @@ flowchart LR
   - Bug 修复 PR：[#171 修复 `AiHeaders` 正则右花括号导致的 Android 端崩溃](https://github.com/reiqr/shiroha-quiz/pull/171)
   - 功能建议 Issue：[#169 错题本随机乱序](https://github.com/reiqr/shiroha-quiz/issues/169) · [#170 平板与大屏横屏自适应](https://github.com/reiqr/shiroha-quiz/issues/170)
   - Bug 反馈 Issue：[#172 跨时段「继续本轮」累加墙钟时间导致累计学习与记录用时虚高](https://github.com/reiqr/shiroha-quiz/issues/172)（上游作者已采纳，在 `v0.9.31-native` / 统一版 `v2.8.25-beta` 修复）
+  - Bug 修复 PR：[#173 修复滑动切题后新题回弹滑入与非宽屏切题不回到顶部](https://github.com/reiqr/shiroha-quiz/pull/173)
+  - 功能建议 Issue：[#174 导入时支持「更新已有题库但保留错题本与学习进度」](https://github.com/reiqr/shiroha-quiz/issues/174)
 
 <br>
 
