@@ -2,24 +2,45 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [dev/shiroha-plus]
+    paths:
+      - 'apps/web/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
         with:
           enablement: true
-      - uses: actions/upload-pages-artifact@v3
+      - name: Prepare static site artifact
+        run: |
+          rm -rf _pages_dist
+          cp -R apps/web _pages_dist
+          rm -rf _pages_dist/tests _pages_dist/plus/LanSyncBridge.cs
+          find _pages_dist -type f \( -name '*.ps1' -o -name '*.cmd' \) -delete
+          touch _pages_dist/.nojekyll
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
         with:
-          path: apps/web
-      - id: deploy
+          path: _pages_dist
+      - name: Deploy to GitHub Pages
+        id: deploy
         uses: actions/deploy-pages@v4
