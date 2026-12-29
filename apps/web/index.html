@@ -140,7 +140,8 @@
           </div>
           <div id="single-input">
           <div class="import-source-grid">
-            <label>上传文件<input id="import-file" type="file" accept=".txt,.json,.csv,.xlsx,.docx,.doc,.pdf" /></label>
+            <a href="./data/excel-pictures.xlsx" download>下载 Excel 图片题模板</a><small>支持 XLSX 或含一份 XLSX 的 ZIP 图片包。按题行和配图、选项、解析列绑定，文件名可用 pics/a.png。</small>
+            <label>上传文件<input id="import-file" type="file" accept=".txt,.json,.csv,.xlsx,.zip,.docx,.doc,.pdf" /></label>
             <div><b>支持 Word、Excel、CSV、TXT、JSON 和 PDF</b>
               <p class="muted">可直接粘贴原文。扫描件上传后，使用 OCR 提取文字。</p></div>
           </div>
@@ -234,7 +235,7 @@
           <h2>支持的题库格式</h2>
           <p><strong>Word、TXT、Excel 和普通题库 JSON</strong> 上传后点“开始识别”，核对预览再确认导入。扫描 PDF 可先用 OCR 测试提取文字，校对后再导入。</p>
           <p><strong>多题库 JSON</strong> 可勾选来源，分别新建或合并为一个题库。预览、AI 核对、补解析和保存只包含勾选的题库。</p>
-          <p><strong>完整备份 JSON/ZIP</strong> 含学习记录，请到“设置/导出 → 导入备份 JSON/ZIP”恢复。</p>
+          <p><strong>图片 ZIP</strong> 在这里上传，包内放一份 XLSX 和配图。<strong>完整备份 JSON/ZIP</strong> 含学习记录，请到“设置/导出 → 导入备份 JSON/ZIP”恢复。</p>
           <div class="help-grid">
             <div><b>单选题</b><code>1. 2 + 3 等于几？
 A. 4
@@ -248,17 +249,30 @@ C. 4
 答案：AC</code></div>
             <div><b>判断题</b><code>1. Shiroha Quiz 支持导入题库。
 答案：正确</code></div>
-            <div><b>填空 / 简答</b><code>1. 请填写关键词：____。
-参考答案：题库导入</code></div>
+            <div><b>填空题</b><code>1. 一小时有____分钟。
+答案：60</code></div>
+            <div><b>简答题</b><code>1. 简述题库核对步骤。
+参考答案：先查题量，再核对选项和答案。</code></div>
             <div><b>双文件导入</b><code>题目文件：只放题目和选项
-答案文件：1. A / 2. ACD / 3. 正确
-系统会按题号或顺序匹配</code></div>
+答案文件保留对应题号，每题一行：
+1. A
+2. ACD
+3. 正确</code></div>
             <div><b>OCR 测试</b><code>扫描 PDF → OCR 识别文本
 可复制文本 / 下载 DOCX
 核对后再填入导入文本</code></div>
             <div><b>备份 JSON</b><code>由“设置/导出”页导出的完整备份生成
 包含题库、错题本、收藏夹、记录和设置</code></div>
           </div>
+          <details><summary>多空填空、共用材料与共用选项</summary>
+            <p>多空题每空用 ____ 标记。导入 JSON 时按空位分别填写 <code>blankAnswers</code>，例如 <code>[["24"],["60"]]</code>。</p>
+            <p>独立单选（A1/A2）按普通单选导入。共用材料（A3/A4）先单独写一行“根据以下材料回答 1～3 题”，再写材料和各小题。递进病例建议顺序练习。</p>
+            <p>共用选项（B/B1）在 Web 按单选练习。新版 AI 指南默认保留配伍分组，导入这种 JSON 再导出时仍保留组号和公共解析。手动整理文本时给每小题附上完整选项。</p>
+          </details>
+          <details><summary>用外部 AI 整理题库</summary>
+            <p>任选一份指南，连同原题和已有答案发给 AI。保存返回的普通题库 JSON，先试导几道题，核对题号、选项和答案。</p>
+            <a href="./data/ai-guide.md" download="AI题库整理指南.md">下载 Markdown 指南</a> · <a href="https://github.com/reiqr/shiroha-quiz/raw/refs/heads/main/docs/标准题库格式示例/AI题库整理指南.docx">下载 Word 指南（需联网）</a>
+          </details>
         </details>
         <div class="card">
           <div class="section-head import-preview-head-v5981"><div class="import-preview-title-v5981"><h2>识别结果预览</h2><p class="muted">识别后请先核对题型、答案和异常提示。AI 核对与补解析只生成建议，不会自动修改题目。</p></div><div class="row-actions import-preview-tools-v5981"><button id="ai-review-import-btn-v991" class="ghost ai-preview-tool-v991" type="button" disabled>AI 核对</button><button id="ai-analysis-import-btn-v991" class="ghost ai-preview-tool-v991" type="button" disabled>AI 补解析</button><label class="inline-filter import-preview-filter-v5981">筛选<select id="import-preview-filter"><option value="priority">异常优先</option><option value="problem">仅异常</option><option value="normal">仅正常</option><option value="all">全部</option></select></label><button id="revalidate-import-btn" class="ghost">重新校验</button><button id="batch-delete-import-btn" class="ghost danger" disabled>删除选中</button><button id="clear-import-selection-btn" class="ghost" disabled>清空选择</button></div></div>
@@ -352,7 +366,7 @@ C. 4
             <label>来源<select id="practice-source"><option value="all">全部题目</option><option value="wrong">仅错题本</option><option value="favorite">仅收藏题</option></select></label>
             <label>顺序<select id="practice-order"><option value="sequence">顺序</option><option value="random">随机</option></select></label>
             <label>学习方式<select id="study-mode-choice"><option value="practice">答题练习</option><option value="recite">背题 · 直接看答案</option></select></label>
-            <label class="practice-start-field-v58916">练习起点<select id="practice-start-mode-v58916"><option value="from_start">从头开始</option><option value="continue">继续上次</option><option value="custom">自选题号</option></select></label>
+            <label class="practice-start-field-v58916">练习起点<select id="practice-start-mode-v58916"><option value="from_start">从头开始</option><option value="continue">继续上次</option><option value="locate" hidden>定位到题号</option><option value="custom">自选题号</option><option value="restart" hidden>重新练习</option></select></label>
             <label class="limit-field-v60 practice-range-field-v58916"><span id="practice-range-label-v58916">题量</span><div id="practice-limit-control-v58916" class="limit-control-v60"><select id="practice-limit"><option value="custom" selected>自定义</option><option value="50">50题</option><option value="100">100题</option><option value="half">一半</option><option value="all">全部</option></select><input id="practice-custom-count" type="number" value="20" min="1" inputmode="numeric" aria-label="自定义练习题量" /></div><input id="practice-number-range-v58916" class="practice-number-range-v58916" type="text" inputmode="text" placeholder="如：1,3,5-10,20" aria-label="自选练习题号" title="按当前题型、来源筛选后的顺序编号；一级分组按汇总顺序计算" hidden /></label>
             <div class="settings-action-cell web-settings-action-cell">
               <span class="control-label">快捷操作</span>
