@@ -1,0 +1,103 @@
+{
+  "meta": {
+    "title": "Plus Web 功能手动测试题库 v1",
+    "questionCount": 6,
+    "sourceNote": "覆盖：拍平代码自动排版、超 22 行折叠与按需横滑、选项代码高亮、解析原位着色与轻量围栏块、Anki 闪卡背题、题库覆盖更新。"
+  },
+  "questions": [
+    {
+      "id": "plus-demo-1",
+      "type": "single",
+      "number": 1,
+      "category": "Java 基础 · 拍平代码与解析着色",
+      "question": "阅读下面的 Java 代码：public class Demo { public static void main(String[] args) { int x = 10; int y = 20; if (x < y) { System.out.println(x + y); } else { System.out.println(0); } } } 请问程序输出什么？",
+      "options": [
+        { "key": "A", "text": "10" },
+        { "key": "B", "text": "20" },
+        { "key": "C", "text": "30" },
+        { "key": "D", "text": "编译报错" }
+      ],
+      "answer": ["C"],
+      "answerKeys": ["C"],
+      "analysis": "方法入口是 public static void main，条件 x < y 成立，因此输出 \"30\"。说明：接口方法默认 public abstract，注解如 @Override 仅做编译期检查；// 这里是行注释 会着色，而官方文档 https://docs.oracle.com 中的 // 不会被误染成注释。这里有 100 个汉字数字也不会被着色。"
+    },
+    {
+      "id": "plus-demo-2",
+      "type": "single",
+      "number": 2,
+      "category": "Java 集合 · 长代码折叠与横滑",
+      "question": "分析以下超过 22 行的 Java 代码，最终变量 total 的值是多少？\n```java\npublic class LongCodeDemo {\n    public static int compute() {\n        int a = 1;\n        int b = 2;\n        int c = 3;\n        int d = 4;\n        int e = 5;\n        int total = 0;\n        String longBannerMessage = \"这是一个故意写得很长用来触发横滑查看与自动换行切换按钮的字符串常量：ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789\";\n        for (int i = 0; i < 3; i++) {\n            total += a;\n            total += b;\n            total += c;\n            total += d;\n            total += e;\n        }\n        if (longBannerMessage.length() > 10) {\n            total += 1;\n        }\n        if (total > 20) {\n            total += 2;\n        }\n        if (total > 40) {\n            total += 3;\n        }\n        return total;\n    }\n}\n```",
+      "options": [
+        { "key": "A", "text": "45" },
+        { "key": "B", "text": "48" },
+        { "key": "C", "text": "51" },
+        { "key": "D", "text": "54" }
+      ],
+      "answer": ["C"],
+      "answerKeys": ["C"],
+      "analysis": "a+b+c+d+e = 15，循环 3 次得到 total = 45；长度大于 10 后加 1 得 46；大于 20 后加 2 得 48；大于 40 后加 3 得 51。因此选 C。"
+    },
+    {
+      "id": "plus-demo-3",
+      "type": "single",
+      "number": 3,
+      "category": "Java 语法 · 选项代码与零改动原则",
+      "question": "以下哪段 Java 方法声明存在语法错误（提示：代码格式化不会偷偷把错误改对）？",
+      "options": [
+        { "key": "A", "text": "public class A { public void run() { System.out.println(\"ok\"); } }" },
+        { "key": "B", "text": "public class B { public int add(int x, int y) { return x + y; } }" },
+        { "key": "C", "text": "public class C { public List<String> names() { return List.of(\"Java\"); } }" },
+        { "key": "D", "text": "public class D { public static void test() { int x = 10 System.out.println(x); } }" }
+      ],
+      "answer": ["D"],
+      "answerKeys": ["D"],
+      "analysis": "选项 D 中 `int x = 10` 后缺少分号 `;`，会导致编译错误。格式化引擎严格保证非空白字符零改动，不会自动补分号。"
+    },
+    {
+      "id": "plus-demo-4",
+      "type": "multiple",
+      "number": 4,
+      "category": "Java 并发 · 解析轻量围栏块",
+      "question": "关于 Java 中的 synchronized 和 volatile，下列哪些说法正确？",
+      "options": [
+        { "key": "A", "text": "synchronized 可以保证原子性、可见性和有序性" },
+        { "key": "B", "text": "volatile 可以保证可见性和禁止指令重排序" },
+        { "key": "C", "text": "volatile 可以保证 i++ 复合操作的原子性" },
+        { "key": "D", "text": "synchronized 既可以修饰实例方法，也可以修饰静态方法" }
+      ],
+      "answer": ["A", "B", "D"],
+      "answerKeys": ["A", "B", "D"],
+      "analysis": "说明文字里提到 public synchronized 或 volatile 关键字时只做原位着色，不变成代码卡片；而下方显式围栏会保留原始缩进，仅提供复制按钮：\n```java\nprivate volatile boolean ready = false;\npublic synchronized void inc() {\n    count++;   // 保持原始多空格对齐\n}\n```"
+    },
+    {
+      "id": "plus-demo-5",
+      "type": "judge",
+      "number": 5,
+      "category": "背题测试 · Anki 闪卡模式",
+      "question": "在背题模式下，开启「闪卡遮罩」后可以先在脑中回想答案，按 Space 翻面，再用键盘 1/2/3 自评「未记住 / 模糊 / 已记住」。",
+      "options": [
+        { "key": "A", "text": "正确" },
+        { "key": "B", "text": "错误" }
+      ],
+      "answer": ["A"],
+      "answerKeys": ["A"],
+      "analysis": "正确！未记住（1）会记入错题本并标为未掌握；模糊（2）会标为复习中并安排 12 小时后巩固；已记住（3）会推进错题掌握进度。"
+    },
+    {
+      "id": "plus-demo-6",
+      "type": "single",
+      "number": 6,
+      "category": "更新题库测试 · 仅存在于 v1",
+      "question": "（请故意答错或收藏本题）在导入 v2 更新包时，这道仅存在于 v1 的题目用于验证「保留未匹配的旧错题与收藏」保护开关。",
+      "options": [
+        { "key": "A", "text": "默认开启保护时，本题错题与收藏会被保留" },
+        { "key": "B", "text": "永远强制删除本题" },
+        { "key": "C", "text": "会导致题库无法保存" },
+        { "key": "D", "text": "会清空其他题目的笔记" }
+      ],
+      "answer": ["A"],
+      "answerKeys": ["A"],
+      "analysis": "测试方法：先把本题做错并收藏，然后去「导入题库」选择 plus-test-v2-update.json，导入方式选「更新已有题库」，观察预览提示与覆盖后的错题本。"
+    }
+  ]
+}

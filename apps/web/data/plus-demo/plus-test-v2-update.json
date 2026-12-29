@@ -1,0 +1,103 @@
+{
+  "meta": {
+    "title": "Plus Web 功能手动测试题库 v2（覆盖更新包）",
+    "questionCount": 6,
+    "sourceNote": "用于导入时选择「更新已有题库（保留错题与进度）」，目标选择 v1 题库。验证三轮对齐、错题收藏保留、新增题统计与一键撤销。"
+  },
+  "questions": [
+    {
+      "id": "plus-v2-1",
+      "type": "single",
+      "number": 1,
+      "category": "Java 基础 · 拍平代码与解析着色",
+      "question": "阅读下面的 Java 代码：public class Demo { public static void main(String[] args) { int x = 10; int y = 20; if (x < y) { System.out.println(x + y); } else { System.out.println(0); } } } 请问程序输出什么？",
+      "options": [
+        { "key": "A", "text": "10" },
+        { "key": "B", "text": "20" },
+        { "key": "C", "text": "30" },
+        { "key": "D", "text": "编译报错" }
+      ],
+      "answer": ["C"],
+      "answerKeys": ["C"],
+      "analysis": "【v2 已勘误更新 · 精确匹配对齐】方法入口是 public static void main，条件 x < y 成立，输出 \"30\"。"
+    },
+    {
+      "id": "plus-v2-2",
+      "type": "single",
+      "number": 3,
+      "category": "Java 集合 · 长代码折叠与横滑",
+      "question": "分析下面超过 22 行的 Java 代码，最终变量 total 的结果是多少？\n```java\npublic class LongCodeDemo {\n    public static int compute() {\n        int a = 1;\n        int b = 2;\n        int c = 3;\n        int d = 4;\n        int e = 5;\n        int total = 0;\n        String longBannerMessage = \"这是一个故意写得很长用来触发横滑查看与自动换行切换按钮的字符串常量：ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789\";\n        for (int i = 0; i < 3; i++) {\n            total += a;\n            total += b;\n            total += c;\n            total += d;\n            total += e;\n        }\n        if (longBannerMessage.length() > 10) {\n            total += 1;\n        }\n        if (total > 20) {\n            total += 2;\n        }\n        if (total > 40) {\n            total += 3;\n        }\n        return total;\n    }\n}\n```",
+      "options": [
+        { "key": "A", "text": "45" },
+        { "key": "B", "text": "48" },
+        { "key": "C", "text": "51" },
+        { "key": "D", "text": "54" }
+      ],
+      "answer": ["C"],
+      "answerKeys": ["C"],
+      "analysis": "【v2 已更新 · 题号偏移 + 模糊相似度对齐】15×3 + 1 + 2 + 3 = 51。"
+    },
+    {
+      "id": "plus-v2-3",
+      "type": "single",
+      "number": 2,
+      "category": "Java 语法 · 选项代码与零改动原则",
+      "question": "下面哪段 Java 方法声明存在编译语法错误（格式化引擎不会改动非空白字符）？",
+      "options": [
+        { "key": "A", "text": "public class A { public void run() { System.out.println(\"ok\"); } }" },
+        { "key": "B", "text": "public class B { public int add(int x, int y) { return x + y; } }" },
+        { "key": "C", "text": "public class C { public List<String> names() { return List.of(\"Java\"); } }" },
+        { "key": "D", "text": "public class D { public static void test() { int x = 10 System.out.println(x); } }" }
+      ],
+      "answer": ["D"],
+      "answerKeys": ["D"],
+      "analysis": "【v2 已更新】选项 D 中 `int x = 10` 后缺少分号 `;`。"
+    },
+    {
+      "id": "plus-v2-4",
+      "type": "multiple",
+      "number": 4,
+      "category": "Java 并发 · 解析轻量围栏块",
+      "question": "关于 Java 中的 synchronized 和 volatile，下列哪些说法正确？",
+      "options": [
+        { "key": "A", "text": "synchronized 可以保证原子性、可见性和有序性" },
+        { "key": "B", "text": "volatile 可以保证可见性和禁止指令重排序" },
+        { "key": "C", "text": "volatile 可以保证 i++ 复合操作的原子性" },
+        { "key": "D", "text": "synchronized 既可以修饰实例方法，也可以修饰静态方法" }
+      ],
+      "answer": ["A", "B", "D"],
+      "answerKeys": ["A", "B", "D"],
+      "analysis": "【v2 已更新】synchronized 保证三性，volatile 不保证复合操作原子性。"
+    },
+    {
+      "id": "plus-v2-5",
+      "type": "judge",
+      "number": 5,
+      "category": "背题测试 · Anki 闪卡模式",
+      "question": "在背题模式下，开启「闪卡遮罩」后可以先在脑中回想答案，按 Space 翻面，再用键盘 1/2/3 自评「未记住 / 模糊 / 已记住」。",
+      "options": [
+        { "key": "A", "text": "正确" },
+        { "key": "B", "text": "错误" }
+      ],
+      "answer": ["A"],
+      "answerKeys": ["A"],
+      "analysis": "【v2 已更新】Anki 闪卡背题联动错题本掌握状态。"
+    },
+    {
+      "id": "plus-v2-7",
+      "type": "single",
+      "number": 7,
+      "category": "Java 新增 · 验证新增题统计",
+      "question": "（v2 新增题）在 Java 中，StringBuilder 与 StringBuffer 的主要区别是什么？",
+      "options": [
+        { "key": "A", "text": "StringBuilder 线程安全，StringBuffer 非线程安全" },
+        { "key": "B", "text": "StringBuffer 方法带 synchronized 同步锁，线程安全" },
+        { "key": "C", "text": "StringBuilder 是不可变对象" },
+        { "key": "D", "text": "两者没有任何区别" }
+      ],
+      "answer": ["B"],
+      "answerKeys": ["B"],
+      "analysis": "StringBuffer 通过 synchronized 保证线程安全，StringBuilder 在单线程场景性能更高。"
+    }
+  ]
+}

@@ -191,7 +191,11 @@ $('#dual-question-file').onchange=e=>readDualFile(e,'question');$('#dual-answer-
 $('#edit-close-btn').onclick=closeEditModal;$('#edit-save-btn').onclick=saveEditQuestion;$('#edit-delete-btn').onclick=deleteEditQuestion;const pf=$('#import-preview-filter');if(pf)pf.onchange=e=>{importPreviewFilter=e.target.value;renderImportPreview(importCache)};const bid=$('#batch-delete-import-btn');if(bid)bid.onclick=batchDeleteImportSelected;const cis=$('#clear-import-selection-btn');if(cis)cis.onclick=()=>{importSelected.clear();renderImportPreview(importCache)};
 $('#dedupe-btn').onclick=dedupeActiveBank;$('#rename-bank-btn').onclick=renameActiveBank;$('#duplicate-bank-btn').onclick=duplicateActiveBank;$('#new-empty-bank-btn').onclick=newEmptyBank;$('#merge-bank-btn').onclick=mergeBankIntoActive;$('#bank-sort-mode').onchange=renderBankList;$('#start-practice-btn').onclick=startPractice;$('#reset-practice-btn').onclick=()=>{resetAiSinglePracticeV613();exitPracticeFocus();resetStudyPracticeForm();$('#practice-card').innerHTML='<div class="empty">选择条件后点击“开始练习”。</div>';practice={items:[],idx:0,answered:0,correct:0,wrong:0,start:0};$('#practice-progress').textContent='0 / 0';syncPracticeStartUiV58916(true)};
 $('#start-exam-btn').onclick=startExam;$('#submit-exam-btn').onclick=()=>submitExam(false);$('#clear-wrong-btn').onclick=()=>clearBook('wrongbook');
-$('#export-records-btn').onclick=exportRecords;$('#record-mode-filter').onchange=renderRecords;const recordDetailFilterV385=$('#record-detail-filter-v385');if(recordDetailFilterV385)recordDetailFilterV385.onchange=renderRecords;$('#record-limit').onchange=renderRecords;$('#record-refresh-btn').onclick=renderRecords;$('#wrong-status-filter').onchange=renderWrongBook;$('#wrong-sort-mode').onchange=renderWrongBook;$('#practice-wrong-btn').onclick=practiceWrongRange;const practiceFavBtnV596=$('#practice-favorites-btn-v596');if(practiceFavBtnV596)practiceFavBtnV596.onclick=()=>startStudyItems(bookItems('favorites'),'收藏练习');const clearFavBtnV596=$('#clear-favorites-btn-v596');if(clearFavBtnV596)clearFavBtnV596.onclick=()=>clearBook('favorites');const exportJsonBtn=$('#export-json-btn');if(exportJsonBtn)exportJsonBtn.onclick=exportCurrentBank;const exportAllBtn=$('#export-all-btn');if(exportAllBtn)exportAllBtn.onclick=exportAll;const importBackupQuickBtnV598=$('#import-backup-quick-btn-v598');if(importBackupQuickBtnV598)importBackupQuickBtnV598.onclick=()=>{backupImportModeV23=$('#settings-backup-mode-v23')?.value||'overwrite';$('#backup-json-file-v23')?.click()};$('#reset-data-btn').onclick=resetData;bindLimitControlsV60();bindPracticeStartControlsV58916();bindAiImportEventsV99();
+$('#export-records-btn').onclick=exportRecords;$('#record-mode-filter').onchange=renderRecords;const recordDetailFilterV385=$('#record-detail-filter-v385');if(recordDetailFilterV385)recordDetailFilterV385.onchange=renderRecords;$('#record-limit').onchange=renderRecords;$('#record-refresh-btn').onclick=renderRecords;$('#wrong-status-filter').onchange=renderWrongBook;/* SHIROHA-PLUS-HOOK: wrong sort persistence */$('#wrong-sort-mode').onchange=()=>{const plus=plusMod('wrongbook');const mode=$('#wrong-sort-mode').value||'lastWrong';state.settings.webStudy={...(state.settings.webStudy||{}),wrongSortMode:mode};try{saveSilent()}catch(_){}const rs=$('#plus-wrong-reshuffle');if(rs)rs.hidden=!(plus&&mode==='random');renderWrongBook()};const plusReshuffle=$('#plus-wrong-reshuffle');if(plusReshuffle)plusReshuffle.onclick=()=>{plusMod('wrongbook')?.reshuffleSeed();renderWrongBook()};$('#practice-wrong-btn').onclick=practiceWrongRange;const practiceFavBtnV596=$('#practice-favorites-btn-v596');if(practiceFavBtnV596)practiceFavBtnV596.onclick=()=>startStudyItems(bookItems('favorites'),'收藏练习');const clearFavBtnV596=$('#clear-favorites-btn-v596');if(clearFavBtnV596)clearFavBtnV596.onclick=()=>clearBook('favorites');const exportJsonBtn=$('#export-json-btn');if(exportJsonBtn)exportJsonBtn.onclick=exportCurrentBank;const exportAllBtn=$('#export-all-btn');if(exportAllBtn)exportAllBtn.onclick=exportAll;const importBackupQuickBtnV598=$('#import-backup-quick-btn-v598');if(importBackupQuickBtnV598)importBackupQuickBtnV598.onclick=()=>{backupImportModeV23=$('#settings-backup-mode-v23')?.value||'overwrite';$('#backup-json-file-v23')?.click()};$('#reset-data-btn').onclick=resetData;bindLimitControlsV60();bindPracticeStartControlsV58916();bindAiImportEventsV99();
+}
+/* SHIROHA-PLUS-HOOK: safe extension accessor */
+function plusMod(name){
+  return (typeof window!=='undefined'&&window.ShirohaPlus&&window.ShirohaPlus[name])||null;
 }
 
 function cleanImportBankNameFromFile(fileName){
@@ -2321,7 +2325,8 @@ function ensureImportAppendUiV59(){
   if(nameInput&&!$('#import-save-mode-v59')){
     const mode=document.createElement('label');
     mode.className='bank-group-field-v58 import-save-mode-field-v59';
-    mode.innerHTML='导入方式<select id="import-save-mode-v59"><option value="new">新建题库</option><option value="append">追加到已有题库</option></select>';
+    /* SHIROHA-PLUS-HOOK: overwrite import mode option */
+    mode.innerHTML='导入方式<select id="import-save-mode-v59"><option value="new">新建题库</option><option value="append">追加到已有题库</option><option value="overwrite">更新已有题库（保留错题与进度）</option></select>';
     const anchor=$('#import-bank-group-v58')?.closest('label')||nameInput.closest('label')||nameInput;
     anchor.insertAdjacentElement('afterend',mode);
     const select=mode.querySelector('select');
@@ -2331,12 +2336,34 @@ function ensureImportAppendUiV59(){
     const target=document.createElement('label');
     target.id='import-target-bank-label-v59';
     target.className='bank-group-field-v58 import-target-bank-field-v59';
-    target.innerHTML='追加到<select id="import-target-bank-v59"></select>';
+    target.innerHTML='<span id="import-target-bank-caption-plus">追加到</span><select id="import-target-bank-v59"></select>';
     const anchor=$('#import-save-mode-v59')?.closest('label')||$('#import-bank-group-v58')?.closest('label')||nameInput.closest('label')||nameInput;
     anchor.insertAdjacentElement('afterend',target);
+    const targetSel=target.querySelector('select');
+    if(targetSel)targetSel.onchange=refreshPlusOverwritePreview;
+  }
+  /* SHIROHA-PLUS-HOOK: overwrite preview & undo UI */
+  const saveWrap=nameInput?.closest('.import-save');
+  if(saveWrap&&!$('#plus-overwrite-box')){
+    const box=document.createElement('div');
+    box.id='plus-overwrite-box';
+    box.className='plus-overwrite-panel';
+    box.hidden=true;
+    box.innerHTML='<div id="plus-overwrite-preview">请选择目标题库并识别新文件以预览匹配结果。</div><label class="plus-overwrite-check"><input type="checkbox" id="plus-overwrite-keep-unmatched" checked>保留未匹配的旧错题与收藏（推荐，防漏题误删）</label>';
+    saveWrap.querySelector('.actions')?.before(box);
+  }
+  if(saveWrap&&!$('#plus-overwrite-undo-bar')){
+    const undo=document.createElement('div');
+    undo.id='plus-overwrite-undo-bar';
+    undo.className='plus-overwrite-undo';
+    undo.hidden=true;
+    undo.innerHTML='<span id="plus-overwrite-undo-label"></span><button type="button" class="ghost mini-btn" id="plus-overwrite-undo-btn">撤销上次更新</button>';
+    saveWrap.appendChild(undo);
+    undo.querySelector('#plus-overwrite-undo-btn').onclick=undoPlusBankOverwrite;
   }
   renderImportTargetBankOptionsV59();
   syncImportAppendUiV59();
+  refreshPlusOverwriteUndoBar();
 }
 function renderImportTargetBankOptionsV59(){
   const select=$('#import-target-bank-v59');
@@ -2352,25 +2379,91 @@ function syncImportAppendUiV59(){
   const mode=$('#import-save-mode-v59');
   const modeLabel=mode?.closest('label');
   const targetLabel=$('#import-target-bank-label-v59');
+  const caption=$('#import-target-bank-caption-plus');
+  const overwriteBox=$('#plus-overwrite-box');
   const confirmBtn=$('#confirm-import-btn');
   const dualConfirm=$('#dual-confirm-import-btn');
   if(bankEditSessionV45){
     if(modeLabel)modeLabel.style.display='none';
     if(targetLabel){targetLabel.style.display='none';targetLabel.classList.remove('is-visible')}
+    if(overwriteBox)overwriteBox.hidden=true;
     return;
   }
   if(modeLabel)modeLabel.style.display=multiBankMetaV1120?'none':'';
   if(multiBankMetaV1120&&mode)mode.value='new';
   const isAppend=mode?.value==='append';
+  const isOverwrite=mode?.value==='overwrite';
+  const needTarget=isAppend||isOverwrite;
   if(targetLabel){
-    targetLabel.classList.toggle('is-visible',isAppend);
-    targetLabel.style.display=isAppend?'grid':'none';
+    targetLabel.classList.toggle('is-visible',needTarget);
+    targetLabel.style.display=needTarget?'grid':'none';
   }
-  if(confirmBtn)confirmBtn.textContent=isAppend?'确认追加':'确认导入';
-  if(dualConfirm)dualConfirm.textContent=isAppend?'确认追加':'确认导入';
+  if(caption)caption.textContent=isOverwrite?'更新目标':'追加到';
+  if(overwriteBox)overwriteBox.hidden=!isOverwrite;
+  if(isOverwrite)refreshPlusOverwritePreview();
+  const labelText=isOverwrite?'确认更新题库':isAppend?'确认追加':'确认导入';
+  if(confirmBtn)confirmBtn.textContent=labelText;
+  if(dualConfirm)dualConfirm.textContent=labelText;
 }
 function readImportSaveModeV59(){
-  return $('#import-save-mode-v59')?.value==='append'?'append':'new';
+  const v=$('#import-save-mode-v59')?.value;
+  return v==='overwrite'?'overwrite':v==='append'?'append':'new';
+}
+/* SHIROHA-PLUS-HOOK: overwrite preview & undo helpers */
+function refreshPlusOverwritePreview(){
+  const el=$('#plus-overwrite-preview');
+  const ow=plusMod('overwrite');
+  if(!el||!ow||readImportSaveModeV59()!=='overwrite')return;
+  const targetId=$('#import-target-bank-v59')?.value||state.activeBankId||'';
+  const target=(state.banks||[]).find(b=>b.id===targetId);
+  if(!target){el.textContent='请先选择一个需要更新的已有题库。';return}
+  if(!importCache.length){el.textContent=`目标题库「${bankPathLabelV58(target)}」当前共 ${(target.questions||[]).length} 题。识别新文件后将自动预览对齐结果。`;return}
+  const preview=ow.previewOverwrite(target.questions||[],importCache,{
+    wrongIds:getWrongEntries(target.id).map(e=>e.id),
+    favoriteIds:getFavoriteIdsV27(target.id)
+  });
+  el.innerHTML=`匹配旧题 <b>${preview.matchedCount}</b> 道（继承错题/收藏/笔记/进度）｜新增 <b>${preview.addedCount}</b> 道｜未匹配旧题 <b>${preview.unmatchedOldCount}</b> 道`+(preview.unmatchedProtectedCount?`（其中 <b>${preview.unmatchedProtectedCount}</b> 道存在错题或收藏记录）`:'');
+}
+function refreshPlusOverwriteUndoBar(){
+  const bar=$('#plus-overwrite-undo-bar');
+  const ow=plusMod('overwrite');
+  if(!bar||!ow)return;
+  const snap=ow.loadSnapshot(typeof localStorage!=='undefined'?localStorage:null);
+  bar.hidden=!snap;
+  if(snap){
+    const lbl=$('#plus-overwrite-undo-label');
+    if(lbl)lbl.textContent=`可撤销上次更新：${snap.label||'覆盖前快照'}`;
+  }
+}
+function undoPlusBankOverwrite(){
+  const ow=plusMod('overwrite');
+  if(!ow)return;
+  const storage=typeof localStorage!=='undefined'?localStorage:null;
+  const snap=ow.loadSnapshot(storage);
+  if(!snap||!snap.bank)return;
+  if(!confirm(`确认撤销上次更新，恢复「${snap.label||snap.bank.name}」的题目与错题/收藏记录？`))return;
+  const idx=(state.banks||[]).findIndex(b=>b.id===snap.bankId);
+  const prevBanks=state.banks,prevWrong=state.wrongBook,prevFav=state.favorites,prevMeta=state.crossPlatformMeta;
+  try{
+    const nextBanks=state.banks.slice();
+    if(idx>=0)nextBanks[idx]=snap.bank;else nextBanks.push(snap.bank);
+    state.banks=nextBanks;
+    state.wrongBook={...state.wrongBook,[snap.bankId]:snap.wrong||[]};
+    state.favorites={...state.favorites,[snap.bankId]:snap.favorites||[]};
+    if(snap.favoriteMeta){
+      state.crossPlatformMeta={...(state.crossPlatformMeta||{}),favoriteQuestions:{...(state.crossPlatformMeta?.favoriteQuestions||{}),[snap.bankId]:snap.favoriteMeta}};
+    }
+    state.activeBankId=snap.bankId;
+    saveSilent();
+  }catch(error){
+    state.banks=prevBanks;state.wrongBook=prevWrong;state.favorites=prevFav;state.crossPlatformMeta=prevMeta;
+    showNotice('撤销失败',importSaveFailureTextV5911(error,'撤销'),'danger');
+    return;
+  }
+  ow.clearSnapshot(storage);
+  refreshPlusOverwriteUndoBar();
+  renderAll();
+  toast('已撤销上次更新，恢复至覆盖前状态。','ok');
 }
 function renderBankGroupDatalistV58(){
   const list=$('#bank-group-list-v58');
@@ -2481,6 +2574,23 @@ function renderBankPreview(page=1){
   restore.hidden=!count;
   restore.textContent=`斩题本 · ${count}`;
   restore.onclick=()=>openSlashed(b);
+  /* SHIROHA-PLUS-HOOK: direct jump to this bank's wrongbook */
+  const plusWrongBtn=$('#plus-bank-wrongbook');
+  if(plusWrongBtn){
+    const wb=plusMod('wrongbook');
+    const entries=b.id?getWrongEntries(b.id):[];
+    const counts=wb?wb.countBankWrong(entries):{active:entries.filter(e=>e.status!=='已掌握').length,total:entries.length};
+    plusWrongBtn.hidden=!b.id;
+    plusWrongBtn.disabled=!counts.total;
+    plusWrongBtn.textContent=counts.active?`本库错题 (${counts.active})`:counts.total?`本库错题 (${counts.total})`:'本库错题 (0)';
+    plusWrongBtn.onclick=()=>{
+      if(!b.id)return;
+      switchViewV45('wrongbook');
+      const sel=$('#range-wrongbook');
+      if(sel)sel.value='bank:'+b.id;
+      renderWrongBook();
+    };
+  }
   const changed=type.dataset.id!==b.id;
   const prev=changed?'':type.value;
   if(changed){
@@ -2622,8 +2732,8 @@ function enableChoiceZoom(){
     }
   },true);
 }
-function choiceContent(text){
-  return renderQuestionContent(text).replace(/<figure class="question-media question-rich-media">(<img [^>]*>)<\/figure>/g,
+function choiceContent(text,opts){
+  return renderQuestionContent(text,opts).replace(/<figure class="question-media question-rich-media">(<img [^>]*>)<\/figure>/g,
     '<span class="choice-media">$1<button type="button" class="choice-zoom" aria-label="放大选项图片">放大</button></span>');
 }
 function setupChoiceEditor(field,options,readImage){
@@ -9585,6 +9695,69 @@ async function appendImportToBankV5911(target,warnings){
   renderAll();
   showNotice('追加成功',`已追加到“${bankPathLabelV58(target)}”：新增 ${incoming.length} 道题，当前共 ${target.questions.length} 道题。${warnings.length?`追加前有 ${warnings.length} 条提示，建议在题库管理中抽查。`:''}`,'ok');
 }
+/* SHIROHA-PLUS-HOOK: overwrite import commit handler */
+async function overwriteImportToBankPlus(target,warnings){
+  const ow=plusMod('overwrite');
+  if(!ow){showNotice('更新失败','未加载更新题库扩展模块。','danger');return}
+  const previousQuestions=target.questions,previousChapters=target.chapters,previousUpdatedAt=target.updatedAt,
+    previousSlashed=target.slashed,previousPracticed=target.practicedIds,previousNotes=target.studyNotes,
+    previousWrong=state.wrongBook,previousFav=state.favorites,previousMeta=state.crossPlatformMeta,previousActive=state.activeBankId;
+  const keepUnmatched=$('#plus-overwrite-keep-unmatched')?.checked!==false;
+  const snapshot={
+    bankId:target.id,
+    label:`${target.name} · 覆盖前 ${(target.questions||[]).length} 题`,
+    timestamp:Date.now(),
+    bank:JSON.parse(JSON.stringify(target)),
+    wrong:JSON.parse(JSON.stringify(getWrongEntries(target.id))),
+    favorites:JSON.parse(JSON.stringify(getFavoriteIdsV27(target.id))),
+    favoriteMeta:state.crossPlatformMeta?.favoriteQuestions?.[target.id]?JSON.parse(JSON.stringify(state.crossPlatformMeta.favoriteQuestions[target.id])):null
+  };
+  let result=null;
+  importCommitBusyV5911=true;setImportCommitBusyV5911(true,'正在更新…');
+  const source=previewSource;
+  try{
+    await waitForImportCommitPaintV5911();
+    if(!previewMatchesSource(source)||!importCache.length){
+      if(source===previewSource)invalidateImportPreview();
+      showNotice('已取消更新','导入内容已更改，请核对当前预览后再确认。','warn');return;
+    }
+    const batch=prepareBankQuestions(importCache,{questions:[],chapters:[]});
+    result=ow.applyOverwriteToBank({
+      bank:target,
+      preparedBatch:batch,
+      wrongEntries:getWrongEntries(target.id),
+      favoriteIds:getFavoriteIdsV27(target.id),
+      favoriteMeta:state.crossPlatformMeta?.favoriteQuestions?.[target.id]||{},
+      keepUnmatchedLearning:keepUnmatched
+    });
+    target.questions=result.nextQuestions;
+    target.chapters=result.nextChapters;
+    target.slashed=result.nextSlashed;
+    target.practicedIds=result.nextPracticedIds;
+    target.studyNotes=result.nextStudyNotes;
+    target.updatedAt=now();
+    state.wrongBook={...state.wrongBook,[target.id]:result.nextWrongEntries};
+    state.favorites={...state.favorites,[target.id]:result.nextFavoriteIds};
+    state.crossPlatformMeta={...(state.crossPlatformMeta||{}),favoriteQuestions:{...(state.crossPlatformMeta?.favoriteQuestions||{}),[target.id]:result.nextFavoriteMeta}};
+    state.activeBankId=target.id;
+    saveSilent();
+    ow.saveSnapshot(typeof localStorage!=='undefined'?localStorage:null,snapshot);
+  }catch(error){
+    target.questions=previousQuestions;target.chapters=previousChapters;target.updatedAt=previousUpdatedAt;
+    target.slashed=previousSlashed;target.practicedIds=previousPracticed;target.studyNotes=previousNotes;
+    state.wrongBook=previousWrong;state.favorites=previousFav;state.crossPlatformMeta=previousMeta;state.activeBankId=previousActive;
+    warnDev('更新题库失败，已恢复更新前状态',error);
+    showNotice('更新失败',importSaveFailureTextV5911(error,'更新'),'danger');
+    return;
+  }finally{
+    importCommitBusyV5911=false;setImportCommitBusyV5911(false);
+  }
+  resetImportForm();
+  refreshPlusOverwriteUndoBar();
+  renderAll();
+  const s=result.summary;
+  showNotice('更新成功',`已更新“${bankPathLabelV58(target)}”：对齐 ${s.alignedCount} 题｜新增 ${s.addedCount} 题｜保留错题 ${s.keptWrongCount} 条｜保留收藏 ${s.keptFavoriteCount} 条${s.retainedUnmatchedCount?`｜保护未匹配旧题 ${s.retainedUnmatchedCount} 道`:''}${warnings.length?`（导入提示 ${warnings.length} 条）`:''}。可点击下方“撤销上次更新”回滚。`,'ok');
+}
 async function confirmImport(){
   if(bankEditSessionV45){saveBankEditSessionV45();return}
   if(importCommitBusyV5911)return;
@@ -9601,6 +9774,12 @@ async function confirmImport(){
     catch(error){showNotice('请核对题库',error.message,'warn');return}
     if(plan.conflicts.length&&!confirm('「'+plan.conflicts.join('、')+'」存在重名。仍然新建同名题库？已有题库将保留。'))return;
     return confirmMultiBankImportV1120(plan.groups,collectImportWarnings(plan.groups.flatMap(g=>g.questions)));
+  }
+  if(saveMode==='overwrite'){
+    const targetId=$('#import-target-bank-v59')?.value||state.activeBankId||'';
+    const target=state.banks.find(b=>b.id===targetId);
+    if(!target){showNotice('更新失败','没有找到要更新的目标题库，请先选择已有题库。','danger');return}
+    return overwriteImportToBankPlus(target,warnings);
   }
   if(saveMode==='append'){
     const targetId=$('#import-target-bank-v59')?.value||state.activeBankId||'';
@@ -9779,37 +9958,52 @@ function ensureRichQuestionContentStylesV55(){
   `;
   document.head.appendChild(style);
 }
-function renderQuestionContent(s){
+function renderQuestionContent(s,opts){
   ensureRichQuestionContentStylesV55();
   const raw=String(s||'');
   const tableRe=/【DOCX表格开始】[\s\S]*?【DOCX表格结束】/g;
   let out='',last=0,m;
   while((m=tableRe.exec(raw))){
-    out+=renderQuestionInlineRichTextV55(raw.slice(last,m.index));
+    out+=renderQuestionInlineRichTextV55(raw.slice(last,m.index),opts);
     out+=renderDocxTableBlockV55(m[0]);
     last=tableRe.lastIndex;
   }
-  out+=renderQuestionInlineRichTextV55(raw.slice(last));
+  out+=renderQuestionInlineRichTextV55(raw.slice(last),opts);
   return out;
 }
-function renderQuestionInlineRichTextV55(raw){
+function renderQuestionInlineRichTextV55(raw,opts){
   raw=String(raw||'');
   const re=/!\[([^\]]{0,120})\]\((data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[^)]+)\)/g;
   let out='',last=0,m;
   while((m=re.exec(raw))){
-    out+=renderCodeAwareTextV5910(raw.slice(last,m.index));
+    out+=renderCodeAwareTextV5910(raw.slice(last,m.index),opts);
     const alt=m[1]||'题目图片';
     const src=m[2];
     out+=`<figure class="question-media question-rich-media"><img class="question-image" src="${esc(src)}" alt="${esc(alt)}" loading="lazy"></figure>`;
     last=re.lastIndex;
   }
-  out+=renderCodeAwareTextV5910(raw.slice(last));
+  out+=renderCodeAwareTextV5910(raw.slice(last),opts);
   scheduleMathJaxTypesetV56();
   return out;
 }
 
-function renderCodeAwareTextV5910(raw){
+function renderCodeAwareTextV5910(raw,opts){
   const text=normalizeJsonMultilineTextV5910(raw);
+  /* SHIROHA-PLUS-HOOK: smart code formatting & analysis inline highlighting */
+  const codeMod=plusMod('code');
+  const enabled=state?.settings?.appearance?.codeFormat!==false;
+  if(codeMod&&enabled){
+    const html=codeMod.renderRichText(text,{
+      mode:(opts&&opts.mode)||'stem',
+      enabled:true,
+      extractFormulas:extractFormulaSegmentsV56,
+      renderFormula:renderFormulaSegmentV56
+    });
+    if(html!==null){
+      if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>codeMod.syncOverflowButtons());
+      return html;
+    }
+  }
   const re=/```([^\n\r`]*)[\r\n]?([\s\S]*?)```/g;
   let out='',last=0,m;
   while((m=re.exec(text))){
@@ -10193,7 +10387,7 @@ function questionHtml(q,examMode,idx=0,optionOrder=null){
     return meta+`<div class="answer-input-wrap">${input}</div>`;
   }
   const options=optionOrder?optionOrder.map(key=>q.options.find(option=>option.key===key)):q.options;
-  return meta+`<div class="options${choiceMediaOnly(options)?" image-options":""}">${options.map((o,index)=>{const displayText=displayOptionTextV589(q,o),displayKey=optionOrder?q.options[index].key:o.key;return `<label class="option${displayText?'':' option-key-only-v59'}" data-key="${esc(o.key)}"><input type="${q.type==='multiple'?'checkbox':'radio'}" name="q_${esc(q.id)}" value="${esc(o.key)}"><span class="option-key">${esc(displayKey)}${displayText?'.':''}</span>${displayText?`<span class="option-text">${choiceContent(displayText)}</span>`:''}</label>`}).join('')}</div>`+shuffledOptionReference(q,optionOrder);
+  return meta+`<div class="options${choiceMediaOnly(options)?" image-options":""}">${options.map((o,index)=>{const displayText=displayOptionTextV589(q,o),displayKey=optionOrder?q.options[index].key:o.key;return `<label class="option${displayText?'':' option-key-only-v59'}" data-key="${esc(o.key)}"><input type="${q.type==='multiple'?'checkbox':'radio'}" name="q_${esc(q.id)}" value="${esc(o.key)}"><span class="option-key">${esc(displayKey)}${displayText?'.':''}</span>${displayText?`<span class="option-text">${choiceContent(displayText,{mode:'option'})}</span>`:''}</label>`}).join('')}</div>`+shuffledOptionReference(q,optionOrder);
 }
 function bindOptionSelect(root,q){$$(root+' .option').forEach(opt=>{opt.onclick=()=>setTimeout(()=>{$$(root+' .option').forEach(o=>o.classList.toggle('selected',o.querySelector('input').checked))},0)})}
 function selectedKeys(root){return $$(root+' input:checked').map(x=>x.value).sort()}
@@ -10221,7 +10415,7 @@ function blankAnswersFromDetailV58914(detail){const direct=normalizeBlankAnswers
 function blankUserAnswersFromDetailV58914(detail){const direct=Array.isArray(detail&&detail.userBlankAnswers)?detail.userBlankAnswers.map(value=>String(value??'')):null;if(direct&&direct.length)return direct;if(Array.isArray(detail&&detail.userAnswer)&&blankAnswersFromDetailV58914(detail).length)return detail.userAnswer.map(value=>String(value??''));if(direct)return direct;return Array.isArray(detail&&detail.chosen)?detail.chosen.map(value=>String(value??'')):[]}
 function renderMultiBlankComparisonV58914(groups,userAnswers,showUser=true){return `<div class="multi-blank-comparison-v58914">${normalizeBlankAnswersV58914(groups).map((accepted,index)=>`<div class="multi-blank-comparison-row-v58914"><b>第${index+1}空</b>${showUser?`<span>你的答案：${esc(String((userAnswers||[])[index]||'未填写'))}</span>`:''}<span>标准答案：${esc(accepted.join(' / ')||'未提供')}</span></div>`).join('')}</div>`}
 function feedbackAnswerHtmlV58914(q,chosen,optionOrder=null){
-  if(q.type==='cloze')return `<div class="multi-blank-comparison-v58914">${(q.clozeItems||[]).map((item,index)=>{const actual=String((chosen||[])[index]||'').trim().toUpperCase();const expected=item.answer||'未识别';return `<div class="multi-blank-comparison-row-v58914"><b>第${esc(item.number)}空</b><span>你的答案：${esc(actual||'未作答')}</span><span>参考答案：${esc(expected)}${actual&&item.answer?` · ${actual===item.answer?'正确':'错误'}`:''}</span>${item.analysis?`<span>解析：${renderQuestionContent(item.analysis)}</span>`:''}</div>`}).join('')}</div>`;
+  if(q.type==='cloze')return `<div class="multi-blank-comparison-v58914">${(q.clozeItems||[]).map((item,index)=>{const actual=String((chosen||[])[index]||'').trim().toUpperCase();const expected=item.answer||'未识别';return `<div class="multi-blank-comparison-row-v58914"><b>第${esc(item.number)}空</b><span>你的答案：${esc(actual||'未作答')}</span><span>参考答案：${esc(expected)}${actual&&item.answer?` · ${actual===item.answer?'正确':'错误'}`:''}</span>${item.analysis?`<span>解析：${renderQuestionContent(item.analysis,{mode:'analysis'})}</span>`:''}</div>`}).join('')}</div>`;
   if(isMultiBlankQuestionV58914(q))return renderMultiBlankComparisonV58914(q.blankAnswers,chosen,true);
   if(normalizeWebQuestionType(q.type)==='short'){
     const user=(chosen||[]).join('；')||'未作答';const reference=(q.answer||[]).join('；')||'未提供';
@@ -10313,9 +10507,11 @@ function renderSavedRound(){
 }
 function reciteStats(){
   const visited=Object.values(practice.answerState).filter(s=>s.revealed).length;
+  const flashSummary=plusMod('anki')?.renderFlashcardStatsSummary(practice.answerState)||'';
   return `<div id="practice-stat-card-v30" class="practice-stat-card-v30">
     <div class="practice-stat-head-v30"><b>背题进度</b><button class="rail-hide-btn-v34" data-rail-toggle-v34="practice">隐藏</button></div>
     <p>已看 ${visited} / ${practice.items.length} 题</p><progress value="${visited}" max="${practice.items.length}"></progress>
+    ${flashSummary}
     <small>仅浏览，不计成绩</small>
     <button class="rail-show-btn-v34" data-rail-toggle-v34="practice">进度</button></div>`;
 }
@@ -11079,8 +11275,16 @@ function renderPracticeQuestion(done=false){
   $('#practice-progress').textContent=position;
   if(done||practice.idx>=practice.items.length){finishPractice();return}
   const item=currentPracticeItemV8916();const q=practiceQuestionV8916(item);const key=practiceItemKeyV8916(item);const bid=practiceItemBankIdV8916(item);const st=getPracticeAnswerStateV26(key);const fav=isFavoriteV27(q.id,bid);const groupTitle=practice.scopeType==='GROUP'?`${practice.scopeName} · 分组练习`:'刷题练习';
+  /* SHIROHA-PLUS-HOOK: Anki flashcard mask in recite mode */
+  const ankiMod=plusMod('anki');
+  const flashMaskOn=!!(practice.recite&&ankiMod&&ankiMod.isFlashcardMaskEnabled(state));
   if(practice.recite){
-    Object.assign(st,{revealed:true,answered:false});
+    if(flashMaskOn){
+      if(st.flashRevealed)Object.assign(st,{revealed:true,answered:false});
+      else Object.assign(st,{revealed:false,answered:false});
+    }else{
+      Object.assign(st,{revealed:true,answered:false});
+    }
     setPracticeAnswerStateV26(key,st);
   }
   focusStudy(practice,st.answered||st.revealed?null:key);
@@ -11109,10 +11313,34 @@ function renderPracticeQuestion(done=false){
   bindOptionSelect('#practice-card',q);bindPracticeAutoSubmit(q,item);applyAnswerStateV26('#practice-card',q,st.chosen||[]);bindPracticeBlankDraftV58914(q,key,st);
   if(q.type==='cloze'&&!st.answered&&!st.revealed)$$('#practice-card [data-cloze-index] input').forEach(input=>input.addEventListener('change',()=>setPracticeAnswerStateV26(key,{chosen:clozeAnswerV391('#practice-card',q)})));
   if(st.pendingGrade&&!st.answered)showSubjectiveFeedback(item,st.chosen,st.revealed);
+  else if(flashMaskOn&&!st.flashRevealed){
+    const fb=$('#p-feedback');
+    if(fb){
+      fb.innerHTML=ankiMod.renderMaskPromptHtml();
+      const revBtn=$('#plus-flash-reveal');
+      if(revBtn)revBtn.onclick=()=>{
+        setPracticeAnswerStateV26(key,{flashRevealed:true,revealed:true});
+        showAnsweredStateV26(q,getPracticeAnswerStateV26(key));
+        refreshPracticeStatsV30();
+      };
+    }
+    renderPracticeAiPanelV613();
+  }
   else if(st.answered||st.revealed)showAnsweredStateV26(q,st);
   else renderPracticeAiPanelV613();
   if(practice.recite){
     $('#p-submit').hidden=true;$('#p-reveal').hidden=true;
+    if(ankiMod){
+      const tBtn=document.createElement('button');
+      tBtn.type='button';tBtn.className='ghost mini-btn';tBtn.id='plus-flash-toggle';
+      tBtn.textContent=flashMaskOn?'闪卡遮罩：开':'闪卡遮罩：关';
+      tBtn.onclick=()=>{
+        ankiMod.setFlashcardMaskEnabled(state,!flashMaskOn);
+        try{saveSilent()}catch(_){}
+        renderPracticeQuestion();
+      };
+      $('#p-favorite')?.after(tBtn);
+    }
     $('#practice-card .practice-actions-v44').insertAdjacentHTML('beforeend',`<div class="recite-jump"><label for="recite-number">范围序号</label><input id="recite-number" type="number" min="1" max="${practice.baseItemKeys.length}" value="${practice.rangeNumbers[practice.idx]}"><button type="button" class="ghost" id="recite-go">跳转</button></div>`);
     $('#practice-card .practice-focus-head b').textContent='背题 · '+item.bankName;
     if(practice.idx===practice.items.length-1)$('#p-next').textContent='完成背题';
@@ -11135,7 +11363,7 @@ function renderPracticeQuestion(done=false){
 }
 function bindPracticeHotkeysV44(){
   if(window.__shirohaPracticeHotkeysV44Bound)return;window.__shirohaPracticeHotkeysV44Bound=true;
-  document.addEventListener('keydown',e=>{if(!document.body.classList.contains('practice-focus')||!practice?.items?.length||document.querySelector('dialog[open]')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target;const tag=(target&&target.tagName||'').toUpperCase();const type=String(target&&target.type||'').toLowerCase();const editable=target&&(target.isContentEditable||tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&!['radio','checkbox','button','submit'].includes(type)));if(editable||tag==='BUTTON'&&(e.key==='Enter'||e.key===' '))return;const q=practiceQuestionV8916(currentPracticeItemV8916());if(!q)return;const clickIfReady=selector=>{const btn=$(selector);if(btn&&!btn.disabled){btn.click();return true}return false};if(e.key==='ArrowLeft'){e.preventDefault();clickIfReady('#p-prev');return}if(e.key==='ArrowRight'){e.preventDefault();clickIfReady('#p-next');return}if(e.key==='Enter'){e.preventDefault();if(!clickIfReady('#p-submit'))clickIfReady('#p-next');return}if(String(e.key||'').toLowerCase()==='v'){e.preventDefault();clickIfReady('#p-reveal');return}const numeric=String(e.key||'').trim();if(/^[1-8]$/.test(numeric)&&q.type!=='cloze'&&!isTextType(q.type)){const label=$$('#practice-card .option')[Number(numeric)-1];if(label){e.preventDefault();label.click()}}});
+  document.addEventListener('keydown',e=>{if(!document.body.classList.contains('practice-focus')||!practice?.items?.length||document.querySelector('dialog[open]')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target;const tag=(target&&target.tagName||'').toUpperCase();const type=String(target&&target.type||'').toLowerCase();const editable=target&&(target.isContentEditable||tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&!['radio','checkbox','button','submit'].includes(type)));if(editable||tag==='BUTTON'&&(e.key==='Enter'||e.key===' '))return;const q=practiceQuestionV8916(currentPracticeItemV8916());if(!q)return;const clickIfReady=selector=>{const btn=$(selector);if(btn&&!btn.disabled){btn.click();return true}return false};/* SHIROHA-PLUS-HOOK: Anki flashcard hotkeys */const ankiMod=plusMod('anki');if(practice.recite&&ankiMod&&ankiMod.isFlashcardMaskEnabled(state)){if(e.key===' '){if(clickIfReady('#plus-flash-reveal')){e.preventDefault();return}}if(e.key==='1'&&clickIfReady('[data-plus-flash-rate="FORGOT"]')){e.preventDefault();return}if(e.key==='2'&&clickIfReady('[data-plus-flash-rate="HARD"]')){e.preventDefault();return}if(e.key==='3'&&clickIfReady('[data-plus-flash-rate="EASY"]')){e.preventDefault();return}}if(e.key==='ArrowLeft'){e.preventDefault();clickIfReady('#p-prev');return}if(e.key==='ArrowRight'){e.preventDefault();clickIfReady('#p-next');return}if(e.key==='Enter'){e.preventDefault();if(!clickIfReady('#p-submit'))clickIfReady('#p-next');return}if(String(e.key||'').toLowerCase()==='v'){e.preventDefault();clickIfReady('#p-reveal');return}const numeric=String(e.key||'').trim();if(/^[1-8]$/.test(numeric)&&q.type!=='cloze'&&!isTextType(q.type)){const label=$$('#practice-card .option')[Number(numeric)-1];if(label){e.preventDefault();label.click()}}});
 }
 function renderPracticeStatsV30(){if(practice.recite)return reciteStats();const total=(practice.items||[]).length,answered=Number(practice.answered||0),correct=Number(practice.correct||0),wrong=Number(practice.wrong||0),accuracy=answered?Math.round(correct/answered*100):0,remaining=Math.max(0,total-answered);return `<div id="practice-stat-card-v30" class="practice-stat-card-v30"><div class="practice-stat-head-v30"><div><b>本轮统计</b><span>${esc(practice.scopeName||'沉浸练习')}</span></div><button class="rail-hide-btn-v34" data-rail-toggle-v34="practice" type="button" title="隐藏本轮统计">隐藏</button></div><div class="practice-stat-list-v31"><div><span>总题</span><b>${total}</b></div><div><span>已刷</span><b>${answered}</b></div><div><span>正确率</span><b>${accuracy}%</b></div><div><span>错题</span><b>${wrong}</b></div></div><p>正确 ${correct} · 剩余 ${remaining}</p><button class="rail-show-btn-v34" data-rail-toggle-v34="practice" type="button" title="显示本轮统计">统计</button></div>`}
 function refreshPracticeStatsV30(){const box=$('#practice-stat-card-v30');if(box)box.outerHTML=renderPracticeStatsV30();bindFocusRailToggleV34();const nav=$('#practice-nav-v26');if(nav){nav.outerHTML=renderPracticeNavV26();bindPracticeNavV30();bindFocusRailToggleV34()}}
@@ -11169,15 +11397,35 @@ function showAnsweredStateV26(q,st){
   focusStudy(null,null);
   const order=sessionOptionOrder(practice,currentPracticeItemV8916());
   markOptions('#practice-card',q,st.chosen||[]);
-  $('#p-feedback').innerHTML=`<div class="feedback ${st.revealed?'warn':st.correct?'ok':'bad'}"><b>${st.revealed?'已显示参考答案':st.correct?'✓ 回答正确':'✕ 这题要再看一遍'}</b>${isMultiBlankQuestionV58914(q)?renderMultiBlankComparisonV58914(q.blankAnswers,st.chosen||[],true):'｜'+feedbackAnswerHtmlV58914(q,st.chosen||[],order)}${q.analysis?'<br>解析：'+choiceContent(q.analysis):''}</div>`;
+  $('#p-feedback').innerHTML=`<div class="feedback ${st.revealed?'warn':st.correct?'ok':'bad'}"><b>${st.revealed?'已显示参考答案':st.correct?'✓ 回答正确':'✕ 这题要再看一遍'}</b>${isMultiBlankQuestionV58914(q)?renderMultiBlankComparisonV58914(q.blankAnswers,st.chosen||[],true):'｜'+feedbackAnswerHtmlV58914(q,st.chosen||[],order)}${q.analysis?'<br>解析：'+choiceContent(q.analysis,{mode:'analysis'}):''}</div>`;
   if(practice.recite){
     const answers=q.type==='cloze'?q.clozeItems.map(c=>c.answer+(c.analysis?' · '+c.analysis:'')):
       isMultiBlankQuestionV58914(q)?q.blankAnswers.map(a=>a.join(' / ')):displayAnswerKeys(q,q.answer,order);
-    $('#p-feedback').innerHTML=`<div class="feedback recite-answer"><b>参考答案</b>　${answers.length?answers.map(renderQuestionContent).join('；'):'未提供'}${q.analysis?'<p>'+choiceContent(q.analysis)+'</p>':''}</div>`;
+    const ankiMod=plusMod('anki');
+    const flashOn=!!(ankiMod&&ankiMod.isFlashcardMaskEnabled(state)&&st.flashRevealed);
+    $('#p-feedback').innerHTML=`<div class="feedback recite-answer"><b>参考答案</b>　${answers.length?answers.map(a=>renderQuestionContent(a,{mode:'analysis'})).join('；'):'未提供'}${q.analysis?'<p>'+choiceContent(q.analysis,{mode:'analysis'})+'</p>':''}${flashOn?ankiMod.renderRatingBarHtml(st.flashRating):''}</div>`;
+    if(flashOn){
+      const curItem=currentPracticeItemV8916(),curKey=practiceItemKeyV8916(curItem),curBid=practiceItemBankIdV8916(curItem);
+      $$('#p-feedback [data-plus-flash-rate]').forEach(btn=>{
+        btn.onclick=()=>{
+          const res=ankiMod.recordFlashcardRating({
+            rating:btn.dataset.plusFlashRate,question:q,bankId:curBid,
+            getWrongEntries,setWrongEntries,markRight,nextWrongReviewIso:nextWrongReviewIsoV24
+          });
+          if(!res)return;
+          setPracticeAnswerStateV26(curKey,{flashRating:res.rating});
+          try{saveSilent()}catch(_){}
+          renderStats();refreshPracticeStatsV30();
+          toast(`${res.label}：${res.statusText}`,'ok');
+          if(practice.idx<practice.items.length-1)navigatePractice(practice.idx+1);
+          else showAnsweredStateV26(q,getPracticeAnswerStateV26(curKey));
+        };
+      });
+    }
   }
   const sub=$('#p-submit'),rev=$('#p-reveal');if(sub)sub.disabled=true;if(rev)rev.disabled=true;renderPracticeAiPanelV613();
 }
-function showSubjectiveFeedback(item,chosen,reveal){lockPracticeInputs();focusStudy(null,null);const q=practiceQuestionV8916(item),key=practiceItemKeyV8916(item),user=chosen.join('；')||'未填写';setPracticeAnswerStateV26(key,{chosen,revealed:!!reveal,pendingGrade:true});$('#p-feedback').innerHTML=`<div class="feedback warn"><b>你的作答：</b><div class="q-multiline-text">${renderQuestionContent(user)}</div><b>参考答案：</b><div class="q-multiline-text">${renderQuestionContent(q.answer.join('；')||'未提供')}</div>${q.analysis?'<b>解析：</b><div class="q-multiline-text">'+choiceContent(q.analysis)+'</div>':''}<div class="actions"><button class="primary" id="p-self-right">判为正确</button><button class="danger" id="p-self-wrong">判为错误</button></div></div>`;$('#p-submit').disabled=true;$('#p-reveal').disabled=true;$('#p-self-right').onclick=()=>{recordPracticeAnswer(item,chosen,true);$('#p-self-right').disabled=true;$('#p-self-wrong').disabled=true;saveSilent();renderStats();renderPracticeQuestion()};$('#p-self-wrong').onclick=()=>{recordPracticeAnswer(item,chosen,false);$('#p-self-right').disabled=true;$('#p-self-wrong').disabled=true;saveSilent();renderStats();renderPracticeQuestion()};renderPracticeAiPanelV613()}
+function showSubjectiveFeedback(item,chosen,reveal){lockPracticeInputs();focusStudy(null,null);const q=practiceQuestionV8916(item),key=practiceItemKeyV8916(item),user=chosen.join('；')||'未填写';setPracticeAnswerStateV26(key,{chosen,revealed:!!reveal,pendingGrade:true});$('#p-feedback').innerHTML=`<div class="feedback warn"><b>你的作答：</b><div class="q-multiline-text">${renderQuestionContent(user)}</div><b>参考答案：</b><div class="q-multiline-text">${renderQuestionContent(q.answer.join('；')||'未提供')}</div>${q.analysis?'<b>解析：</b><div class="q-multiline-text">'+choiceContent(q.analysis,{mode:'analysis'})+'</div>':''}<div class="actions"><button class="primary" id="p-self-right">判为正确</button><button class="danger" id="p-self-wrong">判为错误</button></div></div>`;$('#p-submit').disabled=true;$('#p-reveal').disabled=true;$('#p-self-right').onclick=()=>{recordPracticeAnswer(item,chosen,true);$('#p-self-right').disabled=true;$('#p-self-wrong').disabled=true;saveSilent();renderStats();renderPracticeQuestion()};$('#p-self-wrong').onclick=()=>{recordPracticeAnswer(item,chosen,false);$('#p-self-right').disabled=true;$('#p-self-wrong').disabled=true;saveSilent();renderStats();renderPracticeQuestion()};renderPracticeAiPanelV613()}
 /* SHIROHA_WEB_PRACTICE_AI_SINGLE_QUESTION_V613_START
    沉浸练习页的单题 AI 解析与追问：只处理当前这一道题，结果先作为草稿展示，由用户决定是否写入题库解析。 */
 const AI_SINGLE_FOLLOW_UP_MAX_V613=12;
@@ -11466,7 +11714,12 @@ function renderWrongBook(){
   const banks=rangeBanks('wrongbook');
   const matches=bookFilter('wrongbook',banks);
   const byId=new Map(banks.map(b=>[b.id,new Map(b.questions.filter(q=>matches(b.id,q)).map(q=>[q.id,q]))]));
-  let entries=banks.flatMap(b=>getWrongEntries(b.id).map(e=>({...e,bid:b.id,bankName:b.name})));const filter=$('#wrong-status-filter')?.value||'active';if(filter==='active')entries=entries.filter(e=>e.status!=='已掌握');else if(filter!=='all')entries=entries.filter(e=>e.status===filter);const sort=$('#wrong-sort-mode')?.value||'lastWrong';if(sort==='wrongCount')entries.sort((a,b)=>b.wrongCount-a.wrongCount);else if(sort==='status')entries.sort((a,b)=>String(a.status).localeCompare(String(b.status),'zh-CN'));else entries.sort((a,b)=>String(b.lastWrongAt||'').localeCompare(String(a.lastWrongAt||'')));const rows=entries.map(e=>({e,q:byId.get(e.bid).get(e.id)})).filter(x=>x.q);$('#wrongbook-list').innerHTML=rows.length?rows.map(({e,q})=>`<div class="wrong-item" data-source="${esc(e.bid)}"><div class="section-head"><div><b>${esc(e.bankName)} · ${label(q.type)}｜${esc(short(q.question,80))}</b>${choiceReview(q)}<p class="muted">答案：${esc(q.answer.join(''))}｜状态：${esc(e.status)}｜错误 ${e.wrongCount} 次｜做对 ${e.rightCount} 次${e.lastWrongAt?'｜最近错：'+fmt(e.lastWrongAt):''}${q.analysis?'｜解析：'+esc(short(q.analysis,80)):''}</p></div><div class="row-actions"><button class="ghost mini-btn" data-toggle-master-wrong="${esc(q.id)}">${e.status==='已掌握'?'取消掌握':'标记已掌握'}</button><button class="ghost mini-btn" data-note>${noteFor({bankId:e.bid,question:q})?'查看笔记':'记笔记'}</button><button class="ghost mini-btn" data-profile-wrong="${esc(q.id)}">学习档案</button><button class="ghost mini-btn" data-fav-wrong="${esc(q.id)}">${isFavoriteV27(q.id,e.bid)?'取消收藏':'收藏'}</button><button class="ghost danger mini-btn" data-remove-wrong="${esc(q.id)}">移出</button></div></div></div>`).join(''):'<p class="muted">当前条件下暂无错题。</p>';$$('#wrongbook-list [data-note]').forEach((btn,i)=>btn.onclick=()=>editStudyNote({bankId:rows[i].e.bid,question:rows[i].q},renderWrongBook));
+  /* SHIROHA-PLUS-HOOK: wrongbook sorting & reshuffle */
+  const wbMod=plusMod('wrongbook');
+  const sortEl=$('#wrong-sort-mode');
+  const savedSort=state?.settings?.webStudy?.wrongSortMode;
+  if(sortEl&&savedSort&&[...sortEl.options].some(o=>o.value===savedSort)&&!sortEl.dataset.plusRestored){sortEl.value=savedSort;sortEl.dataset.plusRestored='1'}
+  let entries=banks.flatMap(b=>getWrongEntries(b.id).map(e=>({...e,bid:b.id,bankName:b.name})));const filter=$('#wrong-status-filter')?.value||'active';if(filter==='active')entries=entries.filter(e=>e.status!=='已掌握');else if(filter!=='all')entries=entries.filter(e=>e.status===filter);const sort=sortEl?.value||'lastWrong';const reshuffleBtn=$('#plus-wrong-reshuffle');if(reshuffleBtn)reshuffleBtn.hidden=!(wbMod&&sort==='random');if(wbMod)entries=wbMod.sortWrongEntries(entries,sort);else if(sort==='wrongCount')entries.sort((a,b)=>b.wrongCount-a.wrongCount);else if(sort==='status')entries.sort((a,b)=>String(a.status).localeCompare(String(b.status),'zh-CN'));else entries.sort((a,b)=>String(b.lastWrongAt||'').localeCompare(String(a.lastWrongAt||'')));const rows=entries.map(e=>({e,q:byId.get(e.bid).get(e.id)})).filter(x=>x.q);$('#wrongbook-list').innerHTML=rows.length?rows.map(({e,q})=>`<div class="wrong-item" data-source="${esc(e.bid)}"><div class="section-head"><div><b>${esc(e.bankName)} · ${label(q.type)}｜${esc(short(q.question,80))}</b>${choiceReview(q)}<p class="muted">答案：${esc(q.answer.join(''))}｜状态：${esc(e.status)}｜错误 ${e.wrongCount} 次｜做对 ${e.rightCount} 次${e.lastWrongAt?'｜最近错：'+fmt(e.lastWrongAt):''}${q.analysis?'｜解析：'+esc(short(q.analysis,80)):''}</p></div><div class="row-actions"><button class="ghost mini-btn" data-toggle-master-wrong="${esc(q.id)}">${e.status==='已掌握'?'取消掌握':'标记已掌握'}</button><button class="ghost mini-btn" data-note>${noteFor({bankId:e.bid,question:q})?'查看笔记':'记笔记'}</button><button class="ghost mini-btn" data-profile-wrong="${esc(q.id)}">学习档案</button><button class="ghost mini-btn" data-fav-wrong="${esc(q.id)}">${isFavoriteV27(q.id,e.bid)?'取消收藏':'收藏'}</button><button class="ghost danger mini-btn" data-remove-wrong="${esc(q.id)}">移出</button></div></div></div>`).join(''):'<p class="muted">当前条件下暂无错题。</p>';$$('#wrongbook-list [data-note]').forEach((btn,i)=>btn.onclick=()=>editStudyNote({bankId:rows[i].e.bid,question:rows[i].q},renderWrongBook));
   $$('[data-remove-wrong]').forEach(b=>b.onclick=()=>{if(confirm('确定将这道题移出错题本？')){const id=b.closest('[data-source]').dataset.source;setWrongEntries(getWrongEntries(id).filter(x=>x.id!==b.dataset.removeWrong),id);saveSilent();renderAll()}});$$('[data-toggle-master-wrong]').forEach(b=>b.onclick=()=>{const id=b.closest('[data-source]').dataset.source;const arr=getWrongEntries(id);const e=arr.find(x=>x.id===b.dataset.toggleMasterWrong);if(e){toggleWrongMastery(e);setWrongEntries(arr,id);saveSilent();renderAll()}});$$('[data-profile-wrong]').forEach(b=>b.onclick=()=>{
     const bankId=b.closest('[data-source]').dataset.source,question=byId.get(bankId).get(b.dataset.profileWrong);
     if(question)showProfile(bankId+'#'+question.id,{bankId,bankName:banks.find(x=>x.id===bankId).name,question});
@@ -12772,7 +13025,16 @@ function clearBook(page){
 function practiceWrongRange(){
   const items=bookItems('wrongbook');
   if(!items.length)return toast('当前范围没有未掌握错题。','warn');
-  startStudyItems(applyQuestionLimitV60(shuffle(items),$('#wrong-practice-limit').value,readCustomCountV60('#wrong-practice-custom-count',20)),'错题复习');
+  /* SHIROHA-PLUS-HOOK: honor wrongbook sort mode when practicing */
+  const wbMod=plusMod('wrongbook');
+  let ordered=null;
+  if(wbMod){
+    const byBank=new Map();
+    rangeBanks('wrongbook').forEach(b=>byBank.set(b.id,new Map(getWrongEntries(b.id).map(e=>[e.id,e]))));
+    const sort=$('#wrong-sort-mode')?.value||'lastWrong';
+    ordered=wbMod.orderPracticeWrongItems(items,byBank,sort);
+  }
+  startStudyItems(applyQuestionLimitV60(ordered||shuffle(items),$('#wrong-practice-limit').value,readCustomCountV60('#wrong-practice-custom-count',20)),'错题复习');
 }
 
 // Desktop report views share the same scoped records as the overview.
@@ -13297,6 +13559,17 @@ function applyStudyTheme(){
   $('#study-custom').value=prefs.custom||'#2563eb';
   $('#study-custom').hidden=color!=='custom';
   const root=document.documentElement;
+  /* SHIROHA-PLUS-HOOK: code format & 5-level size preference */
+  const codeFormatEl=$('#plus-code-format'),codeSizeEl=$('#plus-code-size'),codeSizeLbl=$('#plus-code-size-label'),codePreview=$('#plus-code-size-preview');
+  const codeFormatOn=prefs.codeFormat!==false;
+  const codeSizePx=Math.max(13,Math.min(21,Number(prefs.codeSize)||15));
+  if(codeFormatEl)codeFormatEl.checked=codeFormatOn;
+  if(codeSizeEl)codeSizeEl.value=String(codeSizePx);
+  const sizeNames={13:'小',15:'偏小',17:'标准',19:'偏大',21:'特大'};
+  if(codeSizeLbl)codeSizeLbl.textContent=`${codeSizePx}px（${sizeNames[codeSizePx]||'标准'}）`;
+  root.style.setProperty('--plus-code-size',codeSizePx+'px');
+  const codeMod=plusMod('code');
+  if(codeMod){codeMod.bindInteractions();if(codePreview)codeMod.renderCodeSizePreview(codePreview,codeSizePx)}
   root.dataset.studyMode=(mode==='dark'||mode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light';
   const hex=color==='custom'?$('#study-custom').value:color;
   if(/^#[0-9a-f]{6}$/i.test(hex)){
@@ -13352,8 +13625,16 @@ function bindStudy(){
   $('#done-filter').onchange=$('#study-mode-choice').onchange=()=>syncPracticeStartUiV58916(true);
   $('#practice-analysis').onclick=()=>{$('#range-insights').value='scope';$('[data-view="insights"]').click()};
   $('#study-theme').onchange=()=>{
-    state.settings.appearance={size:$('#reading-size').value,ink:$('#show-ink').checked,mode:$('#study-mode').value,color:$('#study-color').value,custom:$('#study-custom').value};
+    state.settings.appearance={size:$('#reading-size').value,ink:$('#show-ink').checked,mode:$('#study-mode').value,color:$('#study-color').value,custom:$('#study-custom').value,codeFormat:$('#plus-code-format')?$('#plus-code-format').checked:true,codeSize:$('#plus-code-size')?Number($('#plus-code-size').value)||15:15};
     applyStudyTheme();saveSilent();
+  };
+  const plusCodeSizeInput=$('#plus-code-size');
+  if(plusCodeSizeInput)plusCodeSizeInput.oninput=()=>{
+    const sz=Number(plusCodeSizeInput.value)||15;
+    const sizeNames={13:'小',15:'偏小',17:'标准',19:'偏大',21:'特大'};
+    const lbl=$('#plus-code-size-label');if(lbl)lbl.textContent=`${sz}px（${sizeNames[sz]||'标准'}）`;
+    document.documentElement.style.setProperty('--plus-code-size',sz+'px');
+    plusMod('code')?.renderCodeSizePreview($('#plus-code-size-preview'),sz);
   };
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyStudyTheme);
   for(const event of ['blur','focus'])window.addEventListener(event,()=>{
@@ -13463,14 +13744,16 @@ function editStudyNote(item,refresh,excerpt=''){
   dialog.showModal();renderExcerpts();
 }
 function studyMarkdown(text){
+  const codeMod=plusMod('code');
+  const codeOn=!!(codeMod&&state?.settings?.appearance?.codeFormat!==false);
   return String(text).split(/(```[\s\S]*?```)/g).map((part,i)=>{
-    if(i%2)return renderCodeAwareTextV5910(part);
+    if(i%2)return renderCodeAwareTextV5910(part,{mode:'analysis'});
     return part.split('\n').map(line=>{
       const heading=/^#{1,6}\s+/.test(line);
       const html=line.replace(/^#{1,6}\s+/,'').replace(/^[-*]\s+/,'• ').split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map(s=>{
-        if(s.startsWith('**')&&s.endsWith('**'))return '<strong>'+renderInlineMathTextV56(s.slice(2,-2))+'</strong>';
+        if(s.startsWith('**')&&s.endsWith('**'))return '<strong>'+(codeOn?codeMod.renderProseWithInlineCode(s.slice(2,-2),extractFormulaSegmentsV56,renderFormulaSegmentV56):renderInlineMathTextV56(s.slice(2,-2)))+'</strong>';
         if(s.length>1&&s.startsWith('`')&&s.endsWith('`'))return '<code>'+esc(s.slice(1,-1))+'</code>';
-        return renderInlineMathTextV56(s);
+        return codeOn?codeMod.renderProseWithInlineCode(s,extractFormulaSegmentsV56,renderFormulaSegmentV56):renderInlineMathTextV56(s);
       }).join('');
       return heading?'<strong>'+html+'</strong>':html;
     }).join('<br>');
