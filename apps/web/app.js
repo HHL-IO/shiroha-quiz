@@ -51,7 +51,7 @@ function migrateState(raw,sourceKey){
   return migrated;
 }
 function clearStoredState(){[KEY,...LEGACY_KEYS,...CLEAR_STORAGE_KEYS,AI_KEY_LOCAL_V99,WEBDAV_CONFIG_LOCAL_V378,WEBDAV_PASSWORD_LOCAL_V378].forEach(k=>{try{localStorage.removeItem(k)}catch(_){}});[AI_KEY_SESSION_V99,WEBDAV_PASSWORD_SESSION_V378].forEach(k=>{try{sessionStorage.removeItem(k)}catch(_){}})}
-function saveState(){localStorage.setItem(KEY,serializeState());toast('已保存到浏览器本地。','ok')}
+function saveState(){localStorage.setItem(KEY,serializeState());/* SHIROHA-PLUS-HOOK: lan notify */plusMod('lanSync')?.onLocalContentChanged?.();toast('已保存到浏览器本地。','ok')}
 function now(){return new Date().toISOString()}
 function makeId(prefix='id',...parts){
   const base=parts.filter(v=>v!=null&&String(v).trim()).map(v=>String(v).replace(/[^A-Za-z0-9_-]+/g,'_').slice(0,32)).filter(Boolean).join('_');
@@ -306,7 +306,17 @@ function setImportBankNameFromFile(fileName){
   inp.value=cleanImportBankNameFromFile(fileName);
 }
 
-function saveSilent(){localStorage.setItem(KEY,serializeState())}
+function saveSilent(){localStorage.setItem(KEY,serializeState());/* SHIROHA-PLUS-HOOK: lan notify */plusMod('lanSync')?.onLocalContentChanged?.()}
+/* SHIROHA-PLUS-HOOK: sync tombstone recorder */
+function recordPlusTombstone(kind,bankId,itemId){
+  const m=plusMod('lanMerge');if(!m)return;
+  const cur=state.syncTombstones;
+  if(kind==='bank')state.syncTombstones=m.withDeletedBank(cur,bankId);
+  else if(kind==='question')state.syncTombstones=m.withDeletedQuestion(cur,bankId,itemId);
+  else if(kind==='wrong')state.syncTombstones=m.withRemovedWrong(cur,bankId,itemId);
+  else if(kind==='favorite')state.syncTombstones=m.withRemovedFavorite(cur,bankId,itemId);
+  else if(kind==='slashed')state.syncTombstones=m.withRemovedSlashed(cur,bankId,itemId);
+}
 function studyPreferences(){
   const raw=state.settings?.webStudy||{};
   const result={};
@@ -3193,7 +3203,7 @@ function openSlashed(bank){
   dialog.querySelector('[data-all]').onclick=()=>{dialog.querySelectorAll('input').forEach(el=>el.checked=true);dialog.onchange()};
   restore.onclick=()=>{
     const slashed={...bank.slashed};
-    dialog.querySelectorAll('input:checked').forEach(el=>delete slashed[removed[el.value].id]);
+    dialog.querySelectorAll('input:checked').forEach(el=>{const qid=removed[el.value].id;delete slashed[qid];recordPlusTombstone('slashed',bank.id,qid)});
     if(saveBankChanges(bank,{slashed}))dialog.close();
   };
 }
@@ -10812,7 +10822,7 @@ function deleteBanksV32(ids){
   }
   if(practice.items.some(item=>delIds.has(item.bankId)))resetRoundUi();
   state.banks=state.banks.filter(b=>!delIds.has(b.id));
-  delIds.forEach(id=>{delete state.wrongBook[id];if(state.favorites)delete state.favorites[id];if(state.crossPlatformMeta&&state.crossPlatformMeta.favoriteQuestions)delete state.crossPlatformMeta.favoriteQuestions[id];exportBankSelectedV23.delete(id)});
+  delIds.forEach(id=>{recordPlusTombstone('bank',id);delete state.wrongBook[id];if(state.favorites)delete state.favorites[id];if(state.crossPlatformMeta&&state.crossPlatformMeta.favoriteQuestions)delete state.crossPlatformMeta.favoriteQuestions[id];exportBankSelectedV23.delete(id)});
   if(!state.banks.length){state.activeBankId='';state.settings={...(state.settings||{}),suppressDefaultBank:true};}
   else if(!state.banks.some(b=>b.id===state.activeBankId))state.activeBankId=state.banks[0]?.id||'';
   const beforeScope=normalizePracticeScopeV8916(state.settings&&state.settings.practiceScope);ensurePracticeScopeV8916();const afterScope=practiceScopeV8916();
@@ -10910,7 +10920,7 @@ function initWebSplashV3(){
   stage.addEventListener('animationend',onEnded);
   skip?.addEventListener('click',finish,{once:true});
 }
-function init(){initWebSplashV3();upgradeState();ensureAiImportStateV99();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindStudy();bindEvents();bindMultiBlankEditorV58914();bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();refreshBankFilters();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);}
+function init(){initWebSplashV3();upgradeState();ensureAiImportStateV99();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindStudy();bindEvents();bindMultiBlankEditorV58914();bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();refreshBankFilters();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);/* SHIROHA-PLUS-HOOK: init LAN sync */plusMod('lanSync')?.init({getState:()=>state,saveSilent,renderAll,toast,buildZipBytes:async()=>new Uint8Array(await buildNativeCompatibleBackupZipV611().blob.arrayBuffer()),readZipJson:async bytes=>{const f={name:'sync.zip',arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};const loaded=await readBackupFileV24(f);const data=JSON.parse(loaded.text);applyBackupAssetsV24(data,loaded.assets||{});return data}});}
 function defaultBank(){
   const qb=window.questionBank||{meta:{title:'内置题库（按需加载）'},questions:[]};
   const qs=Array.isArray(qb.questions)?qb.questions:[];
@@ -11298,7 +11308,7 @@ function renderPracticeQuestion(done=false){
     toggle.onclick=()=>{
       cancelPracticeAutoNext();
       const slashed={...currentBank.slashed};
-      if(Object.hasOwn(slashed,q.id))delete slashed[q.id];
+      if(Object.hasOwn(slashed,q.id)){delete slashed[q.id];recordPlusTombstone('slashed',currentBank.id,q.id)}
       else{
         if(!confirm('下次常规练习和模拟考试将跳过此题。本轮保留，可在题库管理的斩题本中恢复。'))return;
         slashed[q.id]=Date.now();
@@ -11672,7 +11682,7 @@ function recordPracticeAnswer(item,chosen,ok){const q=practiceQuestionV8916(item
 function getFavoriteIdsV27(bid=activeBank().id){state.favorites=state.favorites||{};return Array.isArray(state.favorites[bid])?state.favorites[bid]:[];}
 function setFavoriteIdsV27(ids,bid=activeBank().id){state.favorites=state.favorites||{};state.crossPlatformMeta=state.crossPlatformMeta&&typeof state.crossPlatformMeta==='object'?state.crossPlatformMeta:{favoriteQuestions:{}};state.crossPlatformMeta.favoriteQuestions=state.crossPlatformMeta.favoriteQuestions&&typeof state.crossPlatformMeta.favoriteQuestions==='object'?state.crossPlatformMeta.favoriteQuestions:{};const next=[...new Set((ids||[]).filter(Boolean))];state.favorites[bid]=next;const meta=state.crossPlatformMeta.favoriteQuestions[bid]&&typeof state.crossPlatformMeta.favoriteQuestions[bid]==='object'?state.crossPlatformMeta.favoriteQuestions[bid]:{};Object.keys(meta).forEach(qid=>{if(!next.includes(qid))delete meta[qid]});next.forEach(qid=>{if(!meta[qid])meta[qid]={favoritedAt:Date.now()}});state.crossPlatformMeta.favoriteQuestions[bid]=meta;}
 function isFavoriteV27(id,bid=activeBank().id){return getFavoriteIdsV27(bid).includes(id);}
-function toggleFavoriteV27(id,bid=activeBank().id){const ids=getFavoriteIdsV27(bid);if(ids.includes(id))setFavoriteIdsV27(ids.filter(x=>x!==id),bid);else setFavoriteIdsV27([...ids,id],bid);saveSilent();toast(ids.includes(id)?'已取消收藏。':'已收藏题目。','ok');}
+function toggleFavoriteV27(id,bid=activeBank().id){const ids=getFavoriteIdsV27(bid);if(ids.includes(id)){setFavoriteIdsV27(ids.filter(x=>x!==id),bid);recordPlusTombstone('favorite',bid,id)}else setFavoriteIdsV27([...ids,id],bid);saveSilent();toast(ids.includes(id)?'已取消收藏。':'已收藏题目。','ok');}
 function ensureFavoritePanelV27(){return;}
 function switchPracticeSourceV27(source){
   if(!canReplacePractice())return;
@@ -11720,7 +11730,7 @@ function renderWrongBook(){
   const savedSort=state?.settings?.webStudy?.wrongSortMode;
   if(sortEl&&savedSort&&[...sortEl.options].some(o=>o.value===savedSort)&&!sortEl.dataset.plusRestored){sortEl.value=savedSort;sortEl.dataset.plusRestored='1'}
   let entries=banks.flatMap(b=>getWrongEntries(b.id).map(e=>({...e,bid:b.id,bankName:b.name})));const filter=$('#wrong-status-filter')?.value||'active';if(filter==='active')entries=entries.filter(e=>e.status!=='已掌握');else if(filter!=='all')entries=entries.filter(e=>e.status===filter);const sort=sortEl?.value||'lastWrong';const reshuffleBtn=$('#plus-wrong-reshuffle');if(reshuffleBtn)reshuffleBtn.hidden=!(wbMod&&sort==='random');if(wbMod)entries=wbMod.sortWrongEntries(entries,sort);else if(sort==='wrongCount')entries.sort((a,b)=>b.wrongCount-a.wrongCount);else if(sort==='status')entries.sort((a,b)=>String(a.status).localeCompare(String(b.status),'zh-CN'));else entries.sort((a,b)=>String(b.lastWrongAt||'').localeCompare(String(a.lastWrongAt||'')));const rows=entries.map(e=>({e,q:byId.get(e.bid).get(e.id)})).filter(x=>x.q);$('#wrongbook-list').innerHTML=rows.length?rows.map(({e,q})=>`<div class="wrong-item" data-source="${esc(e.bid)}"><div class="section-head"><div><b>${esc(e.bankName)} · ${label(q.type)}｜${esc(short(q.question,80))}</b>${choiceReview(q)}<p class="muted">答案：${esc(q.answer.join(''))}｜状态：${esc(e.status)}｜错误 ${e.wrongCount} 次｜做对 ${e.rightCount} 次${e.lastWrongAt?'｜最近错：'+fmt(e.lastWrongAt):''}${q.analysis?'｜解析：'+esc(short(q.analysis,80)):''}</p></div><div class="row-actions"><button class="ghost mini-btn" data-toggle-master-wrong="${esc(q.id)}">${e.status==='已掌握'?'取消掌握':'标记已掌握'}</button><button class="ghost mini-btn" data-note>${noteFor({bankId:e.bid,question:q})?'查看笔记':'记笔记'}</button><button class="ghost mini-btn" data-profile-wrong="${esc(q.id)}">学习档案</button><button class="ghost mini-btn" data-fav-wrong="${esc(q.id)}">${isFavoriteV27(q.id,e.bid)?'取消收藏':'收藏'}</button><button class="ghost danger mini-btn" data-remove-wrong="${esc(q.id)}">移出</button></div></div></div>`).join(''):'<p class="muted">当前条件下暂无错题。</p>';$$('#wrongbook-list [data-note]').forEach((btn,i)=>btn.onclick=()=>editStudyNote({bankId:rows[i].e.bid,question:rows[i].q},renderWrongBook));
-  $$('[data-remove-wrong]').forEach(b=>b.onclick=()=>{if(confirm('确定将这道题移出错题本？')){const id=b.closest('[data-source]').dataset.source;setWrongEntries(getWrongEntries(id).filter(x=>x.id!==b.dataset.removeWrong),id);saveSilent();renderAll()}});$$('[data-toggle-master-wrong]').forEach(b=>b.onclick=()=>{const id=b.closest('[data-source]').dataset.source;const arr=getWrongEntries(id);const e=arr.find(x=>x.id===b.dataset.toggleMasterWrong);if(e){toggleWrongMastery(e);setWrongEntries(arr,id);saveSilent();renderAll()}});$$('[data-profile-wrong]').forEach(b=>b.onclick=()=>{
+  $$('[data-remove-wrong]').forEach(b=>b.onclick=()=>{if(confirm('确定将这道题移出错题本？')){const id=b.closest('[data-source]').dataset.source;recordPlusTombstone('wrong',id,b.dataset.removeWrong);setWrongEntries(getWrongEntries(id).filter(x=>x.id!==b.dataset.removeWrong),id);saveSilent();renderAll()}});$$('[data-toggle-master-wrong]').forEach(b=>b.onclick=()=>{const id=b.closest('[data-source]').dataset.source;const arr=getWrongEntries(id);const e=arr.find(x=>x.id===b.dataset.toggleMasterWrong);if(e){toggleWrongMastery(e);setWrongEntries(arr,id);saveSilent();renderAll()}});$$('[data-profile-wrong]').forEach(b=>b.onclick=()=>{
     const bankId=b.closest('[data-source]').dataset.source,question=byId.get(bankId).get(b.dataset.profileWrong);
     if(question)showProfile(bankId+'#'+question.id,{bankId,bankName:banks.find(x=>x.id===bankId).name,question});
   });$$('[data-fav-wrong]').forEach(b=>b.onclick=()=>{toggleFavoriteV27(b.dataset.favWrong,b.closest('[data-source]').dataset.source);renderAll()});
@@ -11828,7 +11838,8 @@ function buildNativeCompatibleBackupZipV611(){
     exportedAt:now(),
     activeBankId:exportedBanks.some(b=>b.id===state.activeBankId)?state.activeBankId:(exportedBanks[0]?.id||''),
     banks:exportedBanks,
-    crossPlatform:buildNativeInteropStateV24(exportedBanks)
+    crossPlatform:buildNativeInteropStateV24(exportedBanks),
+    ...(state.syncTombstones&&plusMod('lanMerge')&&!plusMod('lanMerge').isEmptyTombstones(state.syncTombstones)?{syncTombstones:state.syncTombstones}:{})
   };
   const assets=[];const assetMap=new Map();
   externalizeNativeBackupImagesV611(payload,assets,assetMap);
@@ -12787,10 +12798,13 @@ function saveBankEditSessionV45(){
   const groupName=readImportBankGroupV58();
   const oldGroupName=bankGroupNameV58(bank);
   const previous={name:bank.name,groupName:bank.groupName,updatedAt:bank.updatedAt,questions:bank.questions,studyNotes:bank.studyNotes,slashed:bank.slashed};
+  const oldQIds=new Set((bank.questions||[]).map(q=>q.id));
   bank.name=name;
   bank.groupName=groupName;
   bank.updatedAt=now();
   bank.questions=importCache.map((q,i)=>cleanImportedQuestion({...q,id:q.id||makeId('q',i),number:q.number||i+1}));
+  const newQIds=new Set(bank.questions.map(q=>q.id));
+  oldQIds.forEach(qid=>{if(!newQIds.has(qid))recordPlusTombstone('question',bank.id,qid)});
   if(bank.studyNotes)bank.studyNotes=readBankNotes(bank);
   if(bank.slashed)bank.slashed=validSlashes(bank);
   try{saveSilent()}catch(error){
@@ -13018,8 +13032,15 @@ function clearBook(page){
   if(!count)return toast('当前筛选没有可清空的题目。','warn');
   if(!confirm(`清空当前筛选内的 ${count} 道${favorite?'收藏':'错题'}？笔记会保留。`))return;
   const key=favorite?'favorites':'wrongBook';
+  const prevTomb=state.syncTombstones;
+  for(const b of banks){
+    const prevRows=favorite?getFavoriteIdsV27(b.id):getWrongEntries(b.id);
+    const nextRows=next[b.id]||[];
+    const nextSet=new Set(nextRows.map(r=>favorite?r:r.id));
+    prevRows.forEach(r=>{const id=favorite?r:r.id;if(!nextSet.has(id))recordPlusTombstone(favorite?'favorite':'wrong',b.id,id)});
+  }
   state[key]=next;
-  try{saveSilent()}catch(e){state[key]=store;alert('保存失败：'+e.message);return}
+  try{saveSilent()}catch(e){state[key]=store;state.syncTombstones=prevTomb;alert('保存失败：'+e.message);return}
   renderAll();
 }
 function practiceWrongRange(){

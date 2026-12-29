@@ -255,3 +255,68 @@
   gap: 10px;
   font-size: 13px;
 }
+
+/* LAN Sync panel */
+.plus-lan-card {
+  margin-top: 14px;
+  display: grid;
+  gap: 12px;
+}
+.plus-lan-inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.plus-lan-inline input {
+  flex: 1;
+  min-width: 0;
+}
+.plus-lan-pin-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--plus-code-border);
+  border-radius: 12px;
+  background: var(--plus-code-bg);
+}
+.plus-lan-pin-code {
+  font: 700 24px/1.25 ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  letter-spacing: 0.2em;
+  color: var(--study-color, #2563eb);
+  margin-top: 2px;
+}
+.plus-lan-section {
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--plus-code-border);
+}
+.plus-lan-list {
+  display: grid;
+  gap: 8px;
+}
+.plus-lan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--plus-code-border);
+  border-radius: 10px;
+  background: var(--plus-code-bg);
+}
+.plus-lan-row small {
+  display: block;
+  color: var(--plus-code-muted);
+  margin-top: 2px;
+}
+.plus-lan-pair-grid {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+}
+.plus-lan-status {
+  margin: 0;
+}

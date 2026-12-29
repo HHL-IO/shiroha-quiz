@@ -19,7 +19,7 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File .\serve.ps1
 #>
 [CmdletBinding()]
-param([int]$Port = 51735)
+param([int]$Port = 51735, [int]$LanPort = 51736)
 
 $ErrorActionPreference = 'Stop'
 $rootPrefix = [System.IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\') + '\'
@@ -33,6 +33,196 @@ $webdavHandler.AutomaticDecompression = [System.Net.DecompressionMethods]'GZip, 
 $webdavClient = [System.Net.Http.HttpClient]::new($webdavHandler)
 $webdavClient.Timeout = [System.Threading.Timeout]::InfiniteTimeSpan
 $webdavClient.MaxResponseContentBufferSize = 64MB
+
+# LAN Sync Bridge (Web <-> Android Plus & Web <-> Web)
+$lanBridge = $null
+$lanBridgePath = Join-Path $PSScriptRoot 'plus\LanSyncBridge.cs'
+if (Test-Path -LiteralPath $lanBridgePath -PathType Leaf) {
+    try {
+        Add-Type -Path $lanBridgePath -ReferencedAssemblies @('System.Web.Extensions') -ErrorAction Stop
+        $lanBridge = New-Object ShirohaPlus.LanSyncBridge
+        $null = $lanBridge.Start($LanPort)
+    }
+    catch {
+        Write-Warning ("局域网同步桥接启动失败，Web 基础功能不受影响：" + $_.Exception.Message)
+        $lanBridge = $null
+    }
+}
+
+function Read-RequestBytes($stream, [int64]$contentLength) {
+    $ms = New-Object System.IO.MemoryStream
+    if ($contentLength -gt 0) {
+        $buf = New-Object byte[] 65536
+        $remaining = $contentLength
+        while ($remaining -gt 0) {
+            $toRead = [int][Math]::Min($buf.Length, $remaining)
+            $n = $stream.Read($buf, 0, $toRead)
+            if ($n -le 0) { break }
+            $ms.Write($buf, 0, $n)
+            $remaining -= $n
+        }
+    }
+    else {
+        $stream.CopyTo($ms)
+    }
+    return $ms.ToArray()
+}
+
+function Write-BytesResponse($response, [int]$code, [string]$contentType, [byte[]]$bytes) {
+    if ($null -eq $bytes) { $bytes = [byte[]]@() }
+    $response.StatusCode = $code
+    $response.Headers['Cache-Control'] = 'no-store'
+    $response.Headers['X-Content-Type-Options'] = 'nosniff'
+    $response.ContentType = $contentType
+    $response.ContentLength64 = $bytes.Length
+    if ($bytes.Length -gt 0) {
+        $response.OutputStream.Write($bytes, 0, $bytes.Length)
+    }
+}
+
+function Write-JsonTextResponse($response, [int]$code, [string]$jsonText) {
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($jsonText)
+    Write-BytesResponse $response $code 'application/json; charset=utf-8' $bytes
+}
+
+function Invoke-LanProxyRequest($context) {
+    $request = $context.Request
+    $response = $context.Response
+    if ($request.HttpMethod -cne 'POST' -or $request.Headers['Origin'] -cne $origin -or
+        $request.Headers['X-Shiroha-Lan'] -cne '1') {
+        $response.StatusCode = 403
+        return
+    }
+    $method = $request.Headers['X-Lan-Method']
+    $target = $null
+    if ($method -cnotin @('GET', 'POST') -or
+        -not [uri]::TryCreate($request.Headers['X-Lan-Url'], [UriKind]::Absolute, [ref]$target) -or
+        $target.Scheme -cne 'http' -or $target.UserInfo -or $target.Fragment -or
+        $target.AbsolutePath -cnotin @('/lan-sync/ping', '/lan-sync/pair', '/lan-sync/status', '/lan-sync/exchange') -or
+        -not [ShirohaPlus.LanSyncBridge]::IsPrivateHost($target.Host)) {
+        Write-JsonTextResponse $response 400 '{"error":"invalid lan target"}'
+        return
+    }
+    $bodyBytes = Read-RequestBytes $request.InputStream $request.ContentLength64
+    if ($bodyBytes.Length -gt 52428800) {
+        Write-JsonTextResponse $response 413 '{"error":"payload too large"}'
+        return
+    }
+    $forward = [System.Net.Http.HttpRequestMessage]::new([System.Net.Http.HttpMethod]::new($method), $target)
+    $upstream = $null
+    $cancel = [System.Threading.CancellationTokenSource]::new(45000)
+    try {
+        foreach ($h in @('X-Shiroha-Device-Id', 'X-Shiroha-Timestamp', 'X-Shiroha-Signature')) {
+            $val = $request.Headers[$h]
+            if (-not [string]::IsNullOrEmpty($val)) {
+                $null = $forward.Headers.TryAddWithoutValidation($h, $val)
+            }
+        }
+        if ($method -ceq 'POST') {
+            $forward.Content = [System.Net.Http.ByteArrayContent]::new($bodyBytes)
+            $ct = $request.ContentType
+            if ([string]::IsNullOrEmpty($ct)) { $ct = 'application/octet-stream' }
+            $parsedCt = $ct.Split(';')[0].Trim()
+            $forward.Content.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new($parsedCt)
+        }
+        $upstream = $webdavClient.SendAsync($forward, $cancel.Token).GetAwaiter().GetResult()
+        $respBytes = $upstream.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $respCt = 'application/octet-stream'
+        if ($null -ne $upstream.Content.Headers.ContentType) {
+            $respCt = $upstream.Content.Headers.ContentType.ToString()
+        }
+        foreach ($rh in @('X-Shiroha-Content-Hash', 'X-Shiroha-Summary', 'X-Shiroha-Device-Id')) {
+            $vals = $null
+            if ($upstream.Headers.TryGetValues($rh, [ref]$vals)) {
+                $response.Headers[$rh] = ($vals -join ',')
+            }
+        }
+        $response.Headers['X-Shiroha-Lan'] = '1'
+        Write-BytesResponse $response ([int]$upstream.StatusCode) $respCt $respBytes
+    }
+    catch [System.OperationCanceledException] {
+        Write-JsonTextResponse $response 504 '{"error":"timeout"}'
+    }
+    catch [System.Net.Http.HttpRequestException] {
+        Write-JsonTextResponse $response 502 '{"error":"unreachable"}'
+    }
+    finally {
+        if ($null -ne $upstream) { $upstream.Dispose() }
+        $forward.Dispose()
+        $cancel.Dispose()
+    }
+}
+
+function Invoke-LanApiRequest($context) {
+    $request = $context.Request
+    $response = $context.Response
+    $path = $request.Url.AbsolutePath
+    $response.Headers['X-Shiroha-Lan'] = '1'
+    if ($request.HttpMethod -ceq 'POST' -and
+        ($request.Headers['Origin'] -cne $origin -or $request.Headers['X-Shiroha-Lan'] -cne '1')) {
+        $response.StatusCode = 403
+        return
+    }
+    if ($path -ceq '/__shiroha/lan/proxy') {
+        if ($null -eq $lanBridge) {
+            Write-JsonTextResponse $response 503 '{"error":"lan bridge unavailable"}'
+            return
+        }
+        Invoke-LanProxyRequest $context
+        return
+    }
+    if ($null -eq $lanBridge) {
+        Write-JsonTextResponse $response 200 '{"available":false}'
+        return
+    }
+    if ($path -ceq '/__shiroha/lan/info' -and $request.HttpMethod -ceq 'GET') {
+        Write-JsonTextResponse $response 200 ($lanBridge.GetInfoJson())
+    }
+    elseif ($path -ceq '/__shiroha/lan/config' -and $request.HttpMethod -ceq 'POST') {
+        $bytes = Read-RequestBytes $request.InputStream $request.ContentLength64
+        $json = [System.Text.Encoding]::UTF8.GetString($bytes)
+        Write-JsonTextResponse $response 200 ($lanBridge.UpdateConfigJson($json))
+    }
+    elseif ($path -ceq '/__shiroha/lan/pending' -and $request.HttpMethod -ceq 'GET') {
+        Write-JsonTextResponse $response 200 ($lanBridge.PollPendingJson())
+    }
+    elseif ($path -ceq '/__shiroha/lan/job' -and $request.HttpMethod -ceq 'GET') {
+        $jobId = $request.QueryString['id']
+        $jobBytes = $lanBridge.GetJobBodyBytes($jobId)
+        if ($null -eq $jobBytes) {
+            Write-JsonTextResponse $response 404 '{"error":"job not found"}'
+        }
+        else {
+            Write-BytesResponse $response 200 'application/zip' $jobBytes
+        }
+    }
+    elseif ($path -ceq '/__shiroha/lan/job-result' -and $request.HttpMethod -ceq 'POST') {
+        $jobId = $request.QueryString['id']
+        $mergedBytes = Read-RequestBytes $request.InputStream $request.ContentLength64
+        $hash = $request.Headers['X-Shiroha-Content-Hash']
+        $summaryEnc = $request.Headers['X-Shiroha-Summary']
+        $summary = ''
+        if (-not [string]::IsNullOrEmpty($summaryEnc)) {
+            $summary = [System.Uri]::UnescapeDataString($summaryEnc)
+        }
+        $errEnc = $request.Headers['X-Shiroha-Error']
+        $errMsg = ''
+        if (-not [string]::IsNullOrEmpty($errEnc)) {
+            $errMsg = [System.Uri]::UnescapeDataString($errEnc)
+        }
+        $ok = $lanBridge.CompleteJob($jobId, $mergedBytes, $hash, $summary, $errMsg)
+        $okJson = '{"ok":false}'
+        if ($ok) { $okJson = '{"ok":true}' }
+        Write-JsonTextResponse $response 200 $okJson
+    }
+    elseif ($path -ceq '/__shiroha/lan/mdns-refresh' -and $request.HttpMethod -ceq 'POST') {
+        $lanBridge.RefreshMdns()
+        Write-JsonTextResponse $response 200 ($lanBridge.GetInfoJson())
+    }
+    else {
+        $response.StatusCode = 404
+    }
+}
 
 function Invoke-WebdavRequest($context) {
     $request = $context.Request
@@ -146,6 +336,9 @@ $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("$origin/")
 $listener.Start()
 Write-Host "Shiroha Quiz 本地服务已启动：http://127.0.0.1:$Port/"
+if ($null -ne $lanBridge -and $lanBridge.IsRunning) {
+    Write-Host "局域网同步端口已就绪：$($lanBridge.LanIp):$($lanBridge.LanPort)（mDNS：$($lanBridge.IsMdnsRunning)）"
+}
 Write-Host '关闭本窗口即停止服务。'
 
 try {
@@ -155,6 +348,10 @@ try {
         try {
             if ($context.Request.RawUrl -ceq '/__shiroha/webdav') {
                 Invoke-WebdavRequest $context
+                continue
+            }
+            if ($context.Request.Url.AbsolutePath.StartsWith('/__shiroha/lan/')) {
+                Invoke-LanApiRequest $context
                 continue
             }
             $relative = [System.Uri]::UnescapeDataString($context.Request.Url.AbsolutePath).TrimStart('/')
@@ -171,6 +368,7 @@ try {
                 if ($extension -eq '.html') {
                     $response.Headers['X-Frame-Options'] = 'DENY'
                     $response.Headers['X-Shiroha-WebDAV'] = '1'
+                    $response.Headers['X-Shiroha-Lan'] = '1'
                 }
                 $contentType = 'application/octet-stream'
                 if ($MimeMap.ContainsKey($extension)) { $contentType = $MimeMap[$extension] }
@@ -192,6 +390,7 @@ try {
     }
 }
 finally {
+    if ($null -ne $lanBridge) { $lanBridge.Stop() }
     $listener.Stop()
     $listener.Close()
     $webdavClient.Dispose()
