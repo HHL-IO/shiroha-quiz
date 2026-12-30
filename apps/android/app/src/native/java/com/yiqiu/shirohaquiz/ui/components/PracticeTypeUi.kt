@@ -9,7 +9,17 @@ import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.JoinFull
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.PracticeTypeBucket
+
+fun QuestionType.typeIcon(): ImageVector = when (this) {
+    QuestionType.JUDGE -> Icons.AutoMirrored.Rounded.FactCheck
+    QuestionType.SINGLE -> Icons.Rounded.RadioButtonChecked
+    QuestionType.MULTIPLE -> Icons.Rounded.CheckBox
+    QuestionType.CLOZE -> Icons.AutoMirrored.Rounded.Subject
+    QuestionType.BLANK -> Icons.AutoMirrored.Rounded.ShortText
+    QuestionType.SHORT -> Icons.Rounded.EditNote
+}
 
 fun PracticeTypeBucket.icon(): ImageVector = when (this) {
     PracticeTypeBucket.JUDGE -> Icons.AutoMirrored.Rounded.FactCheck

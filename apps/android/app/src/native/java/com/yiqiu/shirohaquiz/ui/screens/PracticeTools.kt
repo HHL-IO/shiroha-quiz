@@ -6,11 +6,17 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.state.*
 import com.yiqiu.shirohaquiz.state.QuizRepository as Quiz
@@ -42,13 +48,33 @@ internal fun TrackTime(timer: QuestionTime, key: String?) {
 
 @Composable
 internal fun StudyChoice(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit) {
+    StudyChoiceItem(selected = selected, onClick = onClick, leadingIcon = null, label = label)
+}
+
+@Composable
+private fun StudyChoiceItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    leadingIcon: ImageVector?,
+    label: @Composable () -> Unit
+) {
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = label,
+        leadingIcon = leadingIcon?.let { icon ->
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        },
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = ShirohaColors.BrandPrimarySoft,
-            selectedLabelColor = MaterialTheme.colorScheme.primary
+            selectedLabelColor = MaterialTheme.colorScheme.primary,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.primary
         )
     )
 }
@@ -58,12 +84,30 @@ internal fun ProgressChoices(seen: Int, total: Int, analysis: () -> Unit) {
     val ratio = if (total == 0) 0f else seen.toFloat() / total
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("已练 $seen / $total · 未做 ${total - seen}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        TextButton(onClick = analysis) { Text("学习分析 ›") }
+        TextButton(onClick = analysis) {
+            Icon(
+                imageVector = Icons.Rounded.Insights,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text("学习分析 ›")
+        }
     }
     LinearProgressIndicator(progress = { ratio }, modifier = Modifier.fillMaxWidth(), trackColor = MaterialTheme.colorScheme.primary.copy(alpha = .12f))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("全部", "只练未做", "只练已做").forEachIndexed { index, label ->
-            StudyChoice(Quiz.progressFilter == index, { Quiz.progressFilter = index }, { Text(label) })
+        val options = listOf(
+            "全部" to Icons.Rounded.GridView,
+            "只练未做" to Icons.Rounded.RadioButtonUnchecked,
+            "只练已做" to Icons.Rounded.CheckCircle
+        )
+        options.forEachIndexed { index, (label, icon) ->
+            StudyChoiceItem(
+                selected = Quiz.progressFilter == index,
+                onClick = { Quiz.progressFilter = index },
+                leadingIcon = icon,
+                label = { Text(label) }
+            )
         }
     }
 }

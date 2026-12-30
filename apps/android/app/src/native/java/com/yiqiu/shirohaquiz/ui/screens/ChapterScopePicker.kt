@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
@@ -29,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,7 +40,13 @@ import com.yiqiu.shirohaquiz.state.QuizBank
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
 
 @Composable
-internal fun SelectionField(label: String, value: String, detail: String? = null, onClick: () -> Unit) {
+internal fun SelectionField(
+    label: String,
+    value: String,
+    detail: String? = null,
+    icon: ImageVector? = null,
+    onClick: () -> Unit
+) {
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
@@ -50,6 +58,14 @@ internal fun SelectionField(label: String, value: String, detail: String? = null
             horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Text(label, style = MaterialTheme.typography.labelLarge)
             Text(
                 value,

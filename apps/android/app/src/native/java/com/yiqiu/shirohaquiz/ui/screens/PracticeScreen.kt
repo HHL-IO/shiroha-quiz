@@ -59,18 +59,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.automirrored.rounded.TextSnippet
+import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoStories
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FiberNew
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -134,6 +152,7 @@ import com.yiqiu.shirohaquiz.state.QuestionCheckResult
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.state.practiceTypeBucket
 import com.yiqiu.shirohaquiz.ui.components.icon
+import com.yiqiu.shirohaquiz.ui.components.typeIcon
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
 import com.yiqiu.shirohaquiz.ui.components.AnalysisRichText
@@ -3062,44 +3081,51 @@ private fun PracticeSetupPanel(
                 Column {
                     Spacer(Modifier.height(if (compactSpacing) ShirohaSpacing.Xs else ShirohaSpacing.Sm))
                     if (!compactSpacing) ProgressChoices(seenCount, poolSize, onAnalysis)
-                    Text("练习方式", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("练习方式", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider(Modifier.weight(1f), color = ShirohaColors.LineSoft)
+                    }
                     Spacer(Modifier.height(ShirohaSpacing.Xs))
                     Row(
                         modifier = Modifier.fillMaxWidth().selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)
                     ) {
-                        PracticeSetupChoice("随机抽题", !sequential, Modifier.weight(1f)) {
+                        PracticeSetupChoice("随机抽题", !sequential, Modifier.weight(1f), icon = Icons.Rounded.Shuffle) {
                             onSelectPracticeOrderMode(QuizRepository.PRACTICE_ORDER_RANDOM)
                         }
-                        PracticeSetupChoice("顺序刷题", sequential, Modifier.weight(1f)) {
+                        PracticeSetupChoice("顺序刷题", sequential, Modifier.weight(1f), icon = Icons.AutoMirrored.Rounded.ListAlt) {
                             onSelectPracticeOrderMode(QuizRepository.PRACTICE_ORDER_SEQUENTIAL)
                         }
-                        PracticeSetupChoice("AI 选题", false, Modifier.weight(1f), onClick = onOpenAiPicker)
+                        PracticeSetupChoice("AI 选题", false, Modifier.weight(1f), icon = Icons.Rounded.AutoAwesome, onClick = onOpenAiPicker)
                     }
                     Spacer(Modifier.height(ShirohaSpacing.Sm))
                     Row(
                         modifier = Modifier.fillMaxWidth().selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)
                     ) {
-                        PracticeSetupChoice("即时反馈", !reciteMode && !batch, Modifier.weight(1f)) {
+                        PracticeSetupChoice("即时反馈", !reciteMode && !batch, Modifier.weight(1f), icon = Icons.Rounded.Bolt) {
                             onSelectPracticeMode(QuizRepository.PRACTICE_MODE_INSTANT)
                         }
-                        PracticeSetupChoice("批量做题", batch, Modifier.weight(1f)) {
+                        PracticeSetupChoice("批量做题", batch, Modifier.weight(1f), icon = Icons.Rounded.Layers) {
                             onSelectPracticeMode(QuizRepository.PRACTICE_MODE_BATCH)
                         }
-                        PracticeSetupChoice("背题", reciteMode, Modifier.weight(1f), onClick = onSelectReciteMode)
+                        PracticeSetupChoice("背题", reciteMode, Modifier.weight(1f), icon = Icons.Rounded.AutoStories, onClick = onSelectReciteMode)
                     }
                 }
 
                 Column {
                     PracticeSectionDivider("本轮参数", compactSpacing)
                     if (chapterScope != null) {
-                        SelectionField("章节范围", chapterScope, detail = "$totalQuestions 题", onClick = onSelectChapterScope)
+                        SelectionField("章节范围", chapterScope, detail = "$totalQuestions 题", icon = Icons.Rounded.AccountTree, onClick = onSelectChapterScope)
                         Spacer(Modifier.height(ShirohaSpacing.Sm))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
                         val typeCount = selectedTypes.count { (availableCounts[it] ?: 0) > 0 }
-                        PracticeParameterField("题型 · $typeCount 类", Modifier.weight(1f)) {
+                        PracticeParameterField("题型 · $typeCount 类", Modifier.weight(1f), icon = Icons.Rounded.Category) {
                             setupDialog = PracticeSetupSetting.TYPES
                         }
                         val countLabel = when {
@@ -3108,7 +3134,7 @@ private fun PracticeSetupPanel(
                             selectedAvailable > 0 -> "$selectedQuestionCount / $selectedAvailable 题"
                             else -> "0 题"
                         }
-                        PracticeParameterField("题量 · $countLabel", Modifier.weight(1f)) {
+                        PracticeParameterField("题量 · $countLabel", Modifier.weight(1f), icon = Icons.Rounded.Tag) {
                             setupDialog = PracticeSetupSetting.COUNT
                         }
                     }
@@ -3124,41 +3150,50 @@ private fun PracticeSetupPanel(
                         QuizRepository.SEQUENTIAL_START_CUSTOM -> "从第 $startNumber 题开始" to "第 $startNumber 题"
                         else -> "继续上次 · 第 $sequentialProgressStartNumber 题" to "继续上次"
                     }
+                    val startIcon = if (sequentialStartMode == QuizRepository.SEQUENTIAL_START_FIRST) {
+                        Icons.Rounded.RestartAlt
+                    } else {
+                        Icons.Rounded.History
+                    }
                     Spacer(Modifier.height(ShirohaSpacing.Sm))
                     if (sequential && batch) {
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
                             if (maxWidth >= 268.dp && density.fontScale <= 1.2f) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
-                                    PracticeParameterField(start.first, Modifier.weight(1f), start.second) {
+                                    PracticeParameterField(start.first, Modifier.weight(1f), start.second, icon = startIcon) {
                                         setupDialog = PracticeSetupSetting.START
                                     }
-                                    PracticeParameterField("每组 · $selectedBatchGroupSize 题", Modifier.weight(1f)) {
+                                    PracticeParameterField("每组 · $selectedBatchGroupSize 题", Modifier.weight(1f), icon = Icons.Rounded.ViewAgenda) {
                                         setupDialog = PracticeSetupSetting.BATCH_OPTIONS
                                     }
                                 }
                             } else {
                                 Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
-                                    PracticeParameterField(start.first, shortLabel = start.second) {
+                                    PracticeParameterField(start.first, shortLabel = start.second, icon = startIcon) {
                                         setupDialog = PracticeSetupSetting.START
                                     }
-                                    PracticeParameterField("每组 · $selectedBatchGroupSize 题") {
+                                    PracticeParameterField("每组 · $selectedBatchGroupSize 题", icon = Icons.Rounded.ViewAgenda) {
                                         setupDialog = PracticeSetupSetting.BATCH_OPTIONS
                                     }
                                 }
                             }
                         }
                     } else if (sequential) {
-                        PracticeParameterField(start.first, shortLabel = start.second) {
+                        PracticeParameterField(start.first, shortLabel = start.second, icon = startIcon) {
                             setupDialog = PracticeSetupSetting.START
                         }
                     } else {
                         if (batch) {
-                            PracticeParameterField("每组 · $selectedBatchGroupSize 题") {
+                            PracticeParameterField("每组 · $selectedBatchGroupSize 题", icon = Icons.Rounded.ViewAgenda) {
                                 setupDialog = PracticeSetupSetting.BATCH_OPTIONS
                             }
                             Spacer(Modifier.height(ShirohaSpacing.Sm))
                         }
-                        if (QuizRepository.progressFilter == 0) PracticeSetupSwitch("优先未做题", QuizRepository.practicePreferUnseenEnabled) {
+                        if (QuizRepository.progressFilter == 0) PracticeSetupSwitch(
+                            "优先未做题",
+                            QuizRepository.practicePreferUnseenEnabled,
+                            icon = Icons.Rounded.FiberNew
+                        ) {
                             QuizRepository.setPracticePreferUnseenEnabled(context, it)
                         }
                     }
@@ -3175,13 +3210,14 @@ private fun PracticeSetupPanel(
                     )
                     batch -> PracticeSetupSwitch(
                         "选后自动切题", QuizRepository.practiceBatchAutoNextEnabled,
-                        detail = "单选、判断选后切题。整组提交后判分。"
+                        detail = "单选、判断选后切题。整组提交后判分。",
+                        icon = Icons.Rounded.FastForward
                     ) { QuizRepository.setPracticeBatchAutoNextEnabled(context, it) }
                     else -> InstantPracticeSwitches()
                 }
             },
             collapsedRules = {
-                PracticeParameterField("刷题设置") { setupDialog = PracticeSetupSetting.INSTANT_OPTIONS }
+                PracticeParameterField("刷题设置", icon = Icons.Rounded.Tune) { setupDialog = PracticeSetupSetting.INSTANT_OPTIONS }
             }
         )
     }
@@ -3267,8 +3303,12 @@ private fun PracticeSetupPanel(
                             if (availableTypes.isEmpty()) Text("当前范围没有可选题型。")
                             availableTypes.forEach { type ->
                                 val checked = type in draftTypes
-                                PracticeDialogOption(compactTypeLabel(type), checked,
-                                    detail = "${availableCounts[type]} 题", checkbox = true
+                                PracticeDialogOption(
+                                    compactTypeLabel(type),
+                                    checked,
+                                    detail = "${availableCounts[type]} 题",
+                                    checkbox = true,
+                                    icon = type.typeIcon()
                                 ) {
                                     if (!checked) draftTypes = draftTypes + type
                                     else if (draftTypes.size > 1) draftTypes = draftTypes - type
@@ -3398,6 +3438,7 @@ private fun PracticeParameterField(
     label: String,
     modifier: Modifier = Modifier,
     shortLabel: String = label,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -3412,6 +3453,14 @@ private fun PracticeParameterField(
             horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
             BoxWithConstraints(Modifier.weight(1f)) {
                 val style = MaterialTheme.typography.labelLarge
                 val measurer = rememberTextMeasurer()
@@ -3433,18 +3482,14 @@ private fun PracticeParameterField(
 @Composable
 private fun InstantPracticeSwitches() {
     val context = LocalContext.current
-    val view = androidx.compose.ui.platform.LocalView.current
-    var showDeleteCurrentConfirm by remember { mutableStateOf(false) }
-    var showVariantSheet by remember { mutableStateOf(false) }
-    var postSubmitNotice by remember(QuizRepository.practiceOptionShuffleSeed, QuizRepository.practiceIndex) { mutableStateOf<String?>(null) }
     Column {
-        PracticeSetupSwitch("选后立即判题", QuizRepository.practiceAutoSubmitEnabled, "仅单选和判断") {
+        PracticeSetupSwitch("选后立即判题", QuizRepository.practiceAutoSubmitEnabled, "仅单选和判断", icon = Icons.Rounded.TouchApp) {
             QuizRepository.setPracticeAutoSubmitEnabled(context, it)
         }
-        PracticeSetupSwitch("答对后自动下一题", QuizRepository.practiceAutoNextEnabled) {
+        PracticeSetupSwitch("答对后自动下一题", QuizRepository.practiceAutoNextEnabled, icon = Icons.Rounded.SkipNext) {
             QuizRepository.setPracticeAutoNextEnabled(context, it)
         }
-        PracticeSetupSwitch("提交后才能切到下一题", QuizRepository.practiceNextRequiresResult) {
+        PracticeSetupSwitch("提交后才能切到下一题", QuizRepository.practiceNextRequiresResult, icon = Icons.Rounded.Lock) {
             QuizRepository.setPracticeNextRequiresResult(context, it)
         }
     }
@@ -3455,6 +3500,7 @@ private fun PracticeSetupChoice(
     text: String,
     selected: Boolean?,
     modifier: Modifier = Modifier,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit
 ) {
     val shape = RoundedCornerShape(ShirohaRadius.Pill)
@@ -3463,18 +3509,41 @@ private fun PracticeSetupChoice(
     } else {
         Modifier.selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
     }
+    val largeFont = LocalDensity.current.fontScale > 1.15f
+    val isSelected = selected == true
+    val contentColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val iconColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        icon == Icons.Rounded.AutoAwesome -> MaterialTheme.colorScheme.primary
+        else -> ShirohaColors.TextSecondary
+    }
     Surface(
         modifier = modifier.heightIn(min = 48.dp).clip(shape).then(interaction),
         shape = shape,
-        color = if (selected == true) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardMuted,
-        border = BorderStroke(ShirohaDimens.Hairline, if (selected == true) ShirohaColors.LineSelected else ShirohaColors.LineSoft)
+        color = if (isSelected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardMuted,
+        border = BorderStroke(if (isSelected) 1.dp else ShirohaDimens.Hairline, if (isSelected) ShirohaColors.LineSelected else ShirohaColors.LineSoft)
     ) {
-        Box(modifier = Modifier.padding(ShirohaSpacing.Sm), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (largeFont) 6.dp else 10.dp, vertical = ShirohaSpacing.Sm),
+            horizontalArrangement = Arrangement.spacedBy(if (largeFont) 3.dp else 5.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(if (largeFont) 14.dp else 16.dp)
+                )
+            }
             Text(
-                text = if (selected == true) "✓ $text" else text,
+                text = text,
                 style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
                 fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -3485,6 +3554,7 @@ private fun PracticeSetupSwitch(
     title: String,
     checked: Boolean,
     detail: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onChange: (Boolean) -> Unit
 ) {
     Row(
@@ -3495,6 +3565,14 @@ private fun PracticeSetupSwitch(
         horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyMedium)
             if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -3510,6 +3588,7 @@ private fun PracticeDialogOption(
     detail: String? = null,
     enabled: Boolean = true,
     checkbox: Boolean = false,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -3530,6 +3609,14 @@ private fun PracticeDialogOption(
             horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Xs),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else .45f))
@@ -3598,9 +3685,9 @@ private fun CompactPracticeSetupHero() {
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                PracticeSetupStepCard(index = "1", text = "选好参数", selected = true)
-                PracticeSetupStepCard(index = "2", text = "开始练习", selected = false)
-                PracticeSetupStepCard(index = "3", text = "记录结果", selected = false)
+                PracticeSetupStepCard(index = "1", text = "选好参数", icon = Icons.Rounded.Tune, selected = true)
+                PracticeSetupStepCard(index = "2", text = "开始练习", icon = Icons.Rounded.EditNote, selected = false)
+                PracticeSetupStepCard(index = "3", text = "记录结果", icon = Icons.Rounded.Insights, selected = false)
             }
             if (QuizRepository.shirohaModeEnabled) {
                 Box(
@@ -3626,8 +3713,10 @@ private fun CompactPracticeSetupHero() {
 private fun PracticeSetupStepCard(
     index: String,
     text: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     selected: Boolean
 ) {
+    val contentColor = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary
     Surface(
         modifier = Modifier
             .width(ShirohaDimens.StepPillWidth)
@@ -3641,12 +3730,18 @@ private fun PracticeSetupStepCard(
                 .fillMaxWidth()
                 .padding(horizontal = ShirohaDimens.StepPillHorizontalPadding, vertical = ShirohaDimens.StepPillVerticalPadding),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
         ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
             Text(
                 text = "$index  $text",
                 style = MaterialTheme.typography.labelMedium,
-                color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                color = contentColor,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
