@@ -72,6 +72,7 @@ import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.EmptyStateIllustration
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
 import com.yiqiu.shirohaquiz.ui.components.InlineBlankUiState
+import com.yiqiu.shirohaquiz.ui.components.QuestionInkScratchPad
 import com.yiqiu.shirohaquiz.ui.components.QuestionInkToolbar
 import com.yiqiu.shirohaquiz.ui.components.rememberQuestionInkController
 import com.yiqiu.shirohaquiz.ui.components.questionInkLayer
@@ -1038,16 +1039,10 @@ private fun ActiveExamPanel(
             }
         }
 
-        if (showInkOnDevice && (questionInk.enabled || questionInk.strokes.any { it.anchor == "scratch" || it.anchor.isEmpty() })) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("手写草稿区", style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = questionInk::cycleScratchHeight) { Text("高度 ${questionInk.scratchHeightDp}dp · 调整") }
-            }
-            Box(modifier = Modifier.fillMaxWidth().height(questionInk.scratchHeightDp.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                .questionInkLayer(questionInk, "scratch"))
-        }
+        QuestionInkScratchPad(
+            controller = questionInk,
+            showForDevice = showInkOnDevice
+        )
         Spacer(Modifier.height(14.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
