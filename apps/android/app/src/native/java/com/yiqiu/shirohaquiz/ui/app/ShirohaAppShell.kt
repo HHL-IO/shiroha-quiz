@@ -61,6 +61,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.yiqiu.shirohaquiz.state.ChapterPracticeScope
+import com.yiqiu.shirohaquiz.state.PracticeTypeBucket
 import com.yiqiu.shirohaquiz.ui.screens.BankBatchAnalysisScreen
 import com.yiqiu.shirohaquiz.ui.screens.BankOrganizerScreen
 import com.yiqiu.shirohaquiz.ui.screens.WeaknessDiagnosisScreen
@@ -278,6 +279,22 @@ fun ShirohaAppShell() {
         practiceChapterIds = chapters.toCollection(ArrayList())
         navigateTo(MainTab.Practice)
         selectedRootTab = MainTab.Practice
+    }
+
+    fun startSegmentedPractice(id: String, initialBucket: PracticeTypeBucket?) {
+        val started = QuizRepository.startBankSegmentedPractice(bankId = id, initialBucket = initialBucket)
+        if (started) {
+            if (QuizRepository.savedRoundLabel != null) {
+                QuizRepository.discardSavedRound()
+            }
+            temporaryBankId = id
+            chapterBankId = null
+            practiceChapterIds = arrayListOf()
+            navigateTo(MainTab.Practice)
+            selectedRootTab = MainTab.Practice
+        } else {
+            practiceBank(id)
+        }
     }
 
     fun navigateBack() {
@@ -525,6 +542,7 @@ fun ShirohaAppShell() {
                             bankId = detailBankId,
                             onBack = { navigateBack() },
                             onGoPractice = { practiceBank(it) },
+                            onStartSegmentedPractice = { id, bucket -> startSegmentedPractice(id, bucket) },
                             onGoExam = { navigateTo(MainTab.Exam) },
                             onOpenReview = { navigateTo(MainTab.BankReview) },
                             onPracticeChapter = { practiceBank(it.bankId, it.chapterIds) },

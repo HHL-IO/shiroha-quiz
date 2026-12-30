@@ -9,9 +9,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -64,12 +66,15 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -123,8 +128,12 @@ import com.yiqiu.shirohaquiz.importer.parser.AnswerTokenParser
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import com.yiqiu.shirohaquiz.state.BankTypeProgressItem
+import com.yiqiu.shirohaquiz.state.PracticeTypeBucket
 import com.yiqiu.shirohaquiz.state.QuestionCheckResult
 import com.yiqiu.shirohaquiz.state.QuizRepository
+import com.yiqiu.shirohaquiz.state.practiceTypeBucket
+import com.yiqiu.shirohaquiz.ui.components.icon
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
 import com.yiqiu.shirohaquiz.ui.components.AnalysisRichText
@@ -452,6 +461,64 @@ fun PracticeScreen(
     val isLandscapeTwoPane = isPracticeRunning &&
         configuration.screenWidthDp >= 720 &&
         configuration.screenWidthDp > configuration.screenHeightDp
+    val isPadTopTypeBar = configuration.smallestScreenWidthDp >= 600 ||
+        (configuration.screenWidthDp >= 600 && configuration.screenHeightDp >= 480)
+    val singleBankIdForTypeBar = if (isPracticeRunning) QuizRepository.activePracticeSingleBankId() else null
+    val topTypeSwitcherItems: List<BankTypeProgressItem> = if (!isPracticeRunning) {
+        emptyList()
+    } else if (singleBankIdForTypeBar != null) {
+        QuizRepository.bankOverviewProgress(singleBankIdForTypeBar)?.items.orEmpty()
+    } else {
+        PracticeTypeBucket.entries.mapNotNull { bucket ->
+            val indexes = QuizRepository.practiceIndexesForTypeBucket(bucket)
+            if (indexes.isEmpty()) null else {
+                val answered = indexes.count { idx ->
+                    val k = QuizRepository.practiceSessionKeyAt(idx)
+                    k != null && (k in QuizRepository.practiceAnswerResults || (isReciteMode && idx in QuizRepository.reciteVisited))
+                }
+                BankTypeProgressItem(bucket = bucket, totalCount = indexes.size, answeredCount = answered)
+            }
+        }
+    }
+    val currentTypeBucket = if (isPracticeRunning) QuizRepository.currentPracticeTypeBucket() else null
+    val showTopTypeSwitcher = isPracticeRunning && topTypeSwitcherItems.size >= 2 && currentTypeBucket != null
+    var pendingTypeSwitchBucket by remember(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf<PracticeTypeBucket?>(null) }
+    val executeTypeSwitch: (PracticeTypeBucket) -> Unit = { bucket ->
+        val switched = QuizRepository.switchPracticeToTypeBucket(bucket)
+        if (switched) {
+            autoNextScope.launch { screenScrollState.scrollTo(0) }
+        }
+    }
+    val requestTypeSwitch: (PracticeTypeBucket) -> Unit = { bucket ->
+        val batchWithDrafts = QuizRepository.practiceMode == QuizRepository.PRACTICE_MODE_BATCH &&
+            !QuizRepository.practiceBatchSubmitted &&
+            QuizRepository.practiceDraftAnsweredCount() > 0
+        val bucketIndexes = QuizRepository.practiceIndexesForTypeBucket(bucket)
+        val inCurrentBatch = bucketIndexes.any { it in QuizRepository.practiceCurrentBatchIndexes() }
+        if (batchWithDrafts && !inCurrentBatch && singleBankIdForTypeBar != null) {
+            pendingTypeSwitchBucket = bucket
+        } else {
+            executeTypeSwitch(bucket)
+        }
+    }
+    pendingTypeSwitchBucket?.let { targetBucket ->
+        AlertDialog(
+            onDismissRequest = { pendingTypeSwitchBucket = null },
+            title = { Text("切换至${targetBucket.label}？") },
+            text = { Text("当前批量做题组尚有未提交的草稿。切换至全库分题型练习将开启新会话，未提交草稿不会保留。") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingTypeSwitchBucket = null
+                        executeTypeSwitch(targetBucket)
+                    }
+                ) { Text("确认切换") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingTypeSwitchBucket = null }) { Text("取消") }
+            }
+        )
+    }
     val landscapeContentWidthDp = (configuration.screenWidthDp - 88).coerceAtLeast(320).dp
     val rightPaneWidth = if (isLandscapeTwoPane) (landscapeContentWidthDp * 0.42f).coerceIn(300.dp, 450.dp) else 0.dp
     val showPortraitStickyBar = !isLandscapeTwoPane && isPracticeRunning
@@ -503,6 +570,16 @@ fun PracticeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        if (showTopTypeSwitcher && !isPadTopTypeBar && currentTypeBucket != null) {
+                            PracticeTopTypeDropdownButton(
+                                items = topTypeSwitcherItems,
+                                currentBucket = currentTypeBucket,
+                                onSelectBucket = { bucket ->
+                                    if (bucket != currentTypeBucket) requestTypeSwitch(bucket)
+                                },
+                                onOpenAnswerSheet = { showPracticeAnswerSheet = true }
+                            )
+                        }
                         if (isPracticeRunning && !isPracticeProgressExpanded) {
                             PracticeProgressCapsule(
                                 text = compactProgressText,
@@ -521,6 +598,18 @@ fun PracticeScreen(
                         }
                     }
                 }
+            }
+
+            if (showTopTypeSwitcher && isPadTopTypeBar && currentTypeBucket != null) {
+                PracticeTopTypeCapsuleBar(
+                    items = topTypeSwitcherItems,
+                    currentBucket = currentTypeBucket,
+                    onSelectBucket = { bucket ->
+                        if (bucket == currentTypeBucket) showPracticeAnswerSheet = true
+                        else requestTypeSwitch(bucket)
+                    },
+                    onOpenOverview = { showPracticeAnswerSheet = true }
+                )
             }
 
             if (!isPracticeRunning) CompactPracticeSetupHero()
@@ -2078,9 +2167,14 @@ fun PracticeScreen(
                 } else {
                     null
                 }
-                val answerSheetEntries = answerSheetIndexes.map { index ->
+                val historicalDoneIds = singleBankIdForTypeBar?.let { QuizRepository.effectivePracticedIdsForBank(it) }.orEmpty()
+                val useSegmentedAnswerSheet = !isBatchPractice && (QuizRepository.practiceSegmentedByType || topTypeSwitcherItems.size >= 2)
+                fun buildSheetEntry(index: Int, number: Int): PracticeAnswerSheetEntry {
                     val sessionKey = QuizRepository.practiceSessionKeyAt(index)
                     val submittedResult = sessionKey?.let { key -> QuizRepository.practiceAnswerResults[key] }
+                    val qId = practiceQuestions.getOrNull(index)?.id
+                    val donePreviously = !isReciteMode && !isBatchBeforeSubmit && submittedResult == null &&
+                        qId != null && qId in historicalDoneIds
                     val canJump = when {
                         isReciteMode || isBatchPractice -> true
                         !QuizRepository.practiceNextRequiresResult -> true
@@ -2096,19 +2190,48 @@ fun PracticeScreen(
                         !canJump -> PracticeAnswerSheetStatus.LOCKED
                         isBatchBeforeSubmit && QuizRepository.isPracticeDraftAnswered(index) -> PracticeAnswerSheetStatus.ANSWERED
                         isBatchBeforeSubmit -> PracticeAnswerSheetStatus.UNANSWERED
-                        submittedResult == null -> PracticeAnswerSheetStatus.UNANSWERED
-                        !submittedResult.autoScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
-                        submittedResult.correct -> PracticeAnswerSheetStatus.CORRECT
-                        else -> PracticeAnswerSheetStatus.INCORRECT
+                        submittedResult != null && !submittedResult.autoScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
+                        submittedResult != null && submittedResult.correct -> PracticeAnswerSheetStatus.CORRECT
+                        submittedResult != null -> PracticeAnswerSheetStatus.INCORRECT
+                        donePreviously -> PracticeAnswerSheetStatus.ANSWERED
+                        else -> PracticeAnswerSheetStatus.UNANSWERED
                     }
-                    PracticeAnswerSheetEntry(
+                    return PracticeAnswerSheetEntry(
                         index = index,
-                        number = if (isBatchPractice) index - answerSheetIndexes.first() + 1 else QuizRepository.practiceDisplayNumber(index),
+                        number = number,
                         recite = isReciteMode,
                         current = index == QuizRepository.practiceIndex,
                         status = status,
                         enabled = canJump
                     )
+                }
+                val answerSheetEntries = answerSheetIndexes.map { index ->
+                    buildSheetEntry(
+                        index = index,
+                        number = if (isBatchPractice) index - answerSheetIndexes.first() + 1 else QuizRepository.practiceDisplayNumber(index)
+                    )
+                }
+                val sheetBucketSections = if (useSegmentedAnswerSheet) {
+                    val overviewByBucket = topTypeSwitcherItems.associateBy { it.bucket }
+                    PracticeTypeBucket.entries.mapNotNull { bucket ->
+                        val bucketIndexes = QuizRepository.practiceIndexesForTypeBucket(bucket)
+                        if (bucketIndexes.isEmpty()) null else {
+                            val bucketEntries = bucketIndexes.mapIndexed { pos, idx ->
+                                buildSheetEntry(index = idx, number = pos + 1)
+                            }
+                            val overviewItem = overviewByBucket[bucket]
+                            PracticeAnswerSheetBucketSection(
+                                bucket = bucket,
+                                answeredCount = overviewItem?.answeredCount ?: bucketEntries.count {
+                                    it.status != PracticeAnswerSheetStatus.UNANSWERED && it.status != PracticeAnswerSheetStatus.LOCKED
+                                },
+                                totalCount = bucketEntries.size,
+                                entries = bucketEntries
+                            )
+                        }
+                    }
+                } else {
+                    emptyList()
                 }
                 PracticeAnswerSheetDialog(
                     entries = answerSheetEntries,
@@ -2116,6 +2239,8 @@ fun PracticeScreen(
                     batchSubmitted = isBatchSubmitted,
                     batchGroupNumber = batchGroupNumber,
                     batchGroupCount = batchGroupCount,
+                    bucketSections = sheetBucketSections,
+                    initialBucket = currentTypeBucket,
                     onJump = { index ->
                         if (isBatchSubmitted && batchReviewWrongOnly && index !in batchWrongIndexes) {
                             batchReviewWrongOnly = false
@@ -4183,6 +4308,233 @@ private data class PracticeAnswerSheetEntry(
     val enabled: Boolean
 )
 
+private data class PracticeAnswerSheetBucketSection(
+    val bucket: PracticeTypeBucket,
+    val answeredCount: Int,
+    val totalCount: Int,
+    val entries: List<PracticeAnswerSheetEntry>
+)
+
+@Composable
+private fun PracticeTopTypeCapsuleBar(
+    items: List<BankTypeProgressItem>,
+    currentBucket: PracticeTypeBucket,
+    onSelectBucket: (PracticeTypeBucket) -> Unit,
+    onOpenOverview: () -> Unit
+) {
+    val scrollState = rememberScrollState()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("practice_top_type_capsule_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val selected = item.bucket == currentBucket
+                val bgColor = when {
+                    selected -> ShirohaColors.BrandPrimarySoft
+                    item.isCompleted -> ShirohaColors.StateSuccessSoft
+                    else -> ShirohaColors.CardWhite78
+                }
+                val borderColor = when {
+                    selected -> ShirohaColors.LineSelected
+                    item.isCompleted -> ShirohaColors.StateSuccess.copy(alpha = 0.5f)
+                    else -> ShirohaColors.LineSoft
+                }
+                val contentColor = when {
+                    selected -> MaterialTheme.colorScheme.primary
+                    item.isCompleted -> ShirohaColors.StateSuccess
+                    else -> MaterialTheme.colorScheme.onSurface
+                }
+                Surface(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .testTag("top_type_chip_${item.bucket.name}")
+                        .practiceNoRipplePillClick(onClick = { onSelectBucket(item.bucket) }),
+                    shape = RoundedCornerShape(ShirohaRadius.Pill),
+                    color = bgColor,
+                    border = BorderStroke(if (selected) 1.25.dp else ShirohaDimens.Hairline, borderColor)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = item.bucket.icon(),
+                            contentDescription = null,
+                            tint = contentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${item.bucket.label} ${item.answeredCount}/${item.totalCount}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = contentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.isCompleted) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "已完成",
+                                tint = ShirohaColors.StateSuccess,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Surface(
+            modifier = Modifier
+                .size(34.dp)
+                .practiceNoRipplePillClick(onClick = onOpenOverview)
+                .semantics { contentDescription = "打开题目总览与答题卡" },
+            shape = CircleShape,
+            color = ShirohaColors.CardWhite78,
+            border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.GridView,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeTopTypeDropdownButton(
+    items: List<BankTypeProgressItem>,
+    currentBucket: PracticeTypeBucket,
+    onSelectBucket: (PracticeTypeBucket) -> Unit,
+    onOpenAnswerSheet: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val currentItem = items.firstOrNull { it.bucket == currentBucket } ?: items.first()
+    val useShort = LocalDensity.current.fontScale > 1.15f
+    Box {
+        Surface(
+            modifier = Modifier
+                .height(34.dp)
+                .testTag("practice_top_type_dropdown")
+                .practiceNoRipplePillClick(onClick = { expanded = true })
+                .semantics {
+                    contentDescription = "当前题型 ${currentItem.bucket.label}，已答 ${currentItem.answeredCount} 共 ${currentItem.totalCount} 题，点击切换题型"
+                },
+            shape = RoundedCornerShape(ShirohaRadius.Pill),
+            color = ShirohaColors.BrandPrimarySoft,
+            border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSelected)
+        ) {
+            Row(
+                modifier = Modifier.padding(start = 10.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "${if (useShort) currentItem.bucket.shortLabel else currentItem.bucket.label} ${currentItem.answeredCount}/${currentItem.totalCount}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            Text(
+                text = "题目总览（已答 / 题数）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            HorizontalDivider(color = ShirohaColors.LineSoft)
+            items.forEach { item ->
+                val selected = item.bucket == currentBucket
+                DropdownMenuItem(
+                    leadingIcon = {
+                        Icon(
+                            imageVector = item.bucket.icon(),
+                            contentDescription = null,
+                            tint = when {
+                                selected -> MaterialTheme.colorScheme.primary
+                                item.isCompleted -> ShirohaColors.StateSuccess
+                                else -> ShirohaColors.TextSecondary
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    text = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().widthIn(min = 168.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = item.bucket.label,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Text(
+                                text = "${item.answeredCount} / ${item.totalCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (item.isCompleted) ShirohaColors.StateSuccess else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectBucket(item.bucket)
+                    }
+                )
+            }
+            HorizontalDivider(color = ShirohaColors.LineSoft)
+            DropdownMenuItem(
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.GridView,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                text = {
+                    Text(
+                        text = "打开分题型答题卡",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenAnswerSheet()
+                }
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PracticeAnswerSheetDialog(
@@ -4191,33 +4543,53 @@ private fun PracticeAnswerSheetDialog(
     batchSubmitted: Boolean,
     batchGroupNumber: Int,
     batchGroupCount: Int,
+    bucketSections: List<PracticeAnswerSheetBucketSection> = emptyList(),
+    initialBucket: PracticeTypeBucket? = null,
     onJump: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val answeredCount = entries.count {
-        it.status == PracticeAnswerSheetStatus.ANSWERED ||
-            it.status == PracticeAnswerSheetStatus.CORRECT ||
-            it.status == PracticeAnswerSheetStatus.INCORRECT ||
-            it.status == PracticeAnswerSheetStatus.PENDING_REVIEW
+    val isSegmented = bucketSections.isNotEmpty()
+    var selectedBucket by remember(initialBucket, bucketSections.size) {
+        mutableStateOf(
+            initialBucket?.takeIf { b -> bucketSections.any { it.bucket == b } }
+                ?: bucketSections.firstOrNull()?.bucket
+        )
     }
-    val correctCount = entries.count { it.status == PracticeAnswerSheetStatus.CORRECT }
-    val incorrectCount = entries.count { it.status == PracticeAnswerSheetStatus.INCORRECT }
-    val pendingCount = entries.count { it.status == PracticeAnswerSheetStatus.PENDING_REVIEW }
-    val lockedCount = entries.count { it.status == PracticeAnswerSheetStatus.LOCKED }
-    val recite = entries.firstOrNull()?.recite == true
+    val activeSection = if (isSegmented) {
+        bucketSections.firstOrNull { it.bucket == selectedBucket } ?: bucketSections.first()
+    } else null
+    val displayedEntries = activeSection?.entries ?: entries
+    val answeredCount = if (activeSection != null) {
+        activeSection.answeredCount
+    } else {
+        displayedEntries.count {
+            it.status == PracticeAnswerSheetStatus.ANSWERED ||
+                it.status == PracticeAnswerSheetStatus.CORRECT ||
+                it.status == PracticeAnswerSheetStatus.INCORRECT ||
+                it.status == PracticeAnswerSheetStatus.PENDING_REVIEW
+        }
+    }
+    val correctCount = displayedEntries.count { it.status == PracticeAnswerSheetStatus.CORRECT }
+    val incorrectCount = displayedEntries.count { it.status == PracticeAnswerSheetStatus.INCORRECT }
+    val pendingCount = displayedEntries.count { it.status == PracticeAnswerSheetStatus.PENDING_REVIEW }
+    val donePreviouslyCount = displayedEntries.count { it.status == PracticeAnswerSheetStatus.ANSWERED }
+    val lockedCount = displayedEntries.count { it.status == PracticeAnswerSheetStatus.LOCKED }
+    val recite = displayedEntries.firstOrNull()?.recite == true
     val title = when {
+        activeSection != null -> "题目总览 · ${activeSection.bucket.label}"
         recite -> "背题导航"
         batchBeforeSubmit -> "第 $batchGroupNumber / $batchGroupCount 组答题卡"
         batchSubmitted -> "第 $batchGroupNumber / $batchGroupCount 组复盘答题卡"
         else -> "练习答题卡"
     }
     val summary = if (recite) {
-        "本轮已浏览 $answeredCount / ${entries.size} 题"
+        "本轮已浏览 $answeredCount / ${displayedEntries.size} 题"
     } else if (batchBeforeSubmit) {
-        "已答 $answeredCount / ${entries.size}"
+        "已答 $answeredCount / ${displayedEntries.size}"
     } else {
         buildString {
-            append("已提交 $answeredCount / ${entries.size} · 正确 $correctCount · 错误 $incorrectCount")
+            append("已作答 $answeredCount / ${displayedEntries.size}")
+            if (correctCount > 0 || incorrectCount > 0) append(" · 正确 $correctCount · 错误 $incorrectCount")
             if (pendingCount > 0) append(" · 待自评 $pendingCount")
         }
     }
@@ -4226,7 +4598,58 @@ private fun PracticeAnswerSheetDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isSegmented) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 176.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft), RoundedCornerShape(14.dp))
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp)
+                    ) {
+                        bucketSections.forEach { section ->
+                            val isSelected = section.bucket == activeSection?.bucket
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isSelected) ShirohaColors.BrandPrimarySoft else Color.Transparent
+                                    )
+                                    .clickable { selectedBucket = section.bucket }
+                                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = section.bucket.icon(),
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = section.bucket.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = "${section.answeredCount} / ${section.totalCount}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (section.answeredCount >= section.totalCount && section.totalCount > 0) {
+                                        ShirohaColors.StateSuccess
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 Text(
                     text = summary,
                     style = MaterialTheme.typography.bodyMedium,
@@ -4243,38 +4666,45 @@ private fun PracticeAnswerSheetDialog(
                     } else {
                         PracticeAnswerSheetLegendChip(text = "正确", status = PracticeAnswerSheetStatus.CORRECT)
                         PracticeAnswerSheetLegendChip(text = "错误", status = PracticeAnswerSheetStatus.INCORRECT)
+                        if (donePreviouslyCount > 0) {
+                            PracticeAnswerSheetLegendChip(text = "已做", status = PracticeAnswerSheetStatus.ANSWERED)
+                        }
                         if (pendingCount > 0) {
                             PracticeAnswerSheetLegendChip(text = "待自评", status = PracticeAnswerSheetStatus.PENDING_REVIEW)
                         }
-                        PracticeAnswerSheetLegendChip(text = if (recite) "未浏览" else "未答", status = PracticeAnswerSheetStatus.UNANSWERED)
+                        PracticeAnswerSheetLegendChip(text = "未答", status = PracticeAnswerSheetStatus.UNANSWERED)
                     }
                     if (lockedCount > 0) {
                         PracticeAnswerSheetLegendChip(text = "锁定", status = PracticeAnswerSheetStatus.LOCKED)
                     }
                 }
-                val columns = if ((entries.lastOrNull()?.number ?: 0) >= 1000 || LocalDensity.current.fontScale > 1.2f) 4 else 5
-                val rows = entries.chunked(columns)
-                val currentRow = entries.indexOfFirst { it.current }.coerceAtLeast(0) / columns
-                androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                    state = androidx.compose.foundation.lazy.rememberLazyListState((currentRow - 2).coerceAtLeast(0)),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(rows.size) { rowIndex ->
-                        val rowEntries = rows[rowIndex]
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            rowEntries.forEach { entry ->
-                                PracticeAnswerSheetNumberChip(
-                                    entry = entry,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onJump(entry.index) }
-                                )
-                            }
-                            repeat(columns - rowEntries.size) {
-                                Spacer(modifier = Modifier.weight(1f))
+                val columns = if ((displayedEntries.lastOrNull()?.number ?: 0) >= 1000 || LocalDensity.current.fontScale > 1.2f) 4 else 5
+                val rows = displayedEntries.chunked(columns)
+                val currentRow = displayedEntries.indexOfFirst { it.current }.coerceAtLeast(0) / columns
+                androidx.compose.runtime.key(activeSection?.bucket) {
+                    HorizontalDivider(color = ShirohaColors.LineSoft.copy(alpha = 0.7f))
+                    androidx.compose.foundation.lazy.LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = if (isSegmented) 268.dp else 420.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 4.dp),
+                        state = androidx.compose.foundation.lazy.rememberLazyListState((currentRow - 2).coerceAtLeast(0)),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(rows.size) { rowIndex ->
+                            val rowEntries = rows[rowIndex]
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                            ) {
+                                rowEntries.forEach { entry ->
+                                    PracticeAnswerSheetNumberChip(
+                                        entry = entry,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onJump(entry.index) }
+                                    )
+                                }
+                                repeat(columns - rowEntries.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -4303,7 +4733,7 @@ private fun PracticeAnswerSheetLegendChip(
         status == PracticeAnswerSheetStatus.CORRECT -> ShirohaColors.StateSuccessSoft
         status == PracticeAnswerSheetStatus.INCORRECT -> ShirohaColors.StateDangerSoft
         status == PracticeAnswerSheetStatus.PENDING_REVIEW -> ShirohaColors.StateWarningSoft
-        status == PracticeAnswerSheetStatus.ANSWERED -> ShirohaColors.CardWhite86
+        status == PracticeAnswerSheetStatus.ANSWERED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         else -> ShirohaColors.CardMuted
     }
     val borderColor = when {
@@ -4311,7 +4741,7 @@ private fun PracticeAnswerSheetLegendChip(
         status == PracticeAnswerSheetStatus.CORRECT -> ShirohaColors.StateSuccess
         status == PracticeAnswerSheetStatus.INCORRECT -> ShirohaColors.StateDanger
         status == PracticeAnswerSheetStatus.PENDING_REVIEW -> ShirohaColors.StateWarning
-        status == PracticeAnswerSheetStatus.ANSWERED -> ShirohaColors.LineStrong
+        status == PracticeAnswerSheetStatus.ANSWERED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         else -> ShirohaColors.LineSoft
     }
     val textColor = when {
@@ -4349,7 +4779,7 @@ private fun PracticeAnswerSheetNumberChip(
         entry.status == PracticeAnswerSheetStatus.CORRECT -> ShirohaColors.StateSuccessSoft
         entry.status == PracticeAnswerSheetStatus.INCORRECT -> ShirohaColors.StateDangerSoft
         entry.status == PracticeAnswerSheetStatus.PENDING_REVIEW -> ShirohaColors.StateWarningSoft
-        entry.status == PracticeAnswerSheetStatus.ANSWERED -> ShirohaColors.CardWhite86
+        entry.status == PracticeAnswerSheetStatus.ANSWERED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
         else -> ShirohaColors.CardMuted
     }
     val borderColor = when {
@@ -4357,7 +4787,7 @@ private fun PracticeAnswerSheetNumberChip(
         entry.status == PracticeAnswerSheetStatus.CORRECT -> ShirohaColors.StateSuccess
         entry.status == PracticeAnswerSheetStatus.INCORRECT -> ShirohaColors.StateDanger
         entry.status == PracticeAnswerSheetStatus.PENDING_REVIEW -> ShirohaColors.StateWarning
-        entry.status == PracticeAnswerSheetStatus.ANSWERED -> ShirohaColors.LineStrong
+        entry.status == PracticeAnswerSheetStatus.ANSWERED -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
         else -> ShirohaColors.LineSoft
     }
     val textColor = when {

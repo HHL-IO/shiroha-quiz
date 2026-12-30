@@ -347,6 +347,7 @@ object QuizRepository {
     internal var practiceAskChatTurns by mutableStateOf<List<Pair<String, String>>>(emptyList())
         private set
     private val practiceWrongUndoSnapshots = mutableMapOf<String, Pair<String, WrongQuestionEntry?>>()
+    private val practiceNewlyPracticedSnapshots = mutableMapOf<String, Pair<String, Boolean>>()
 
     internal fun ensurePracticeAskChatFor(sessionKey: String) {
         if (practiceAskChatKey != sessionKey) {
@@ -525,9 +526,34 @@ object QuizRepository {
     private var practiceSessionScopeName: String? = null
     private var practiceSequentialBankId: String? = null
     private var practiceSequentialStartIndex: Int? = null
+    var practiceSegmentedByType by mutableStateOf(false)
+        private set
+    var practiceSegmentedBankId by mutableStateOf<String?>(null)
+        private set
+    private val practiceTypeCursorKeys = mutableStateMapOf<PracticeTypeBucket, String>()
     private var sequentialTotal by mutableStateOf(0)
-    val practiceDisplayTotal get() = sequentialTotal.takeIf { it > 0 } ?: practiceQuestions.size
-    fun practiceDisplayNumber(index: Int) = (practiceSequentialStartIndex ?: 0) + index + 1
+    val practiceDisplayTotal: Int
+        get() {
+            if (practiceSegmentedByType && practiceQuestions.isNotEmpty()) {
+                val bucket = practiceQuestions.getOrNull(practiceIndex)?.practiceTypeBucket()
+                if (bucket != null) {
+                    val count = practiceQuestions.count { it.practiceTypeBucket() == bucket }
+                    if (count > 0) return count
+                }
+            }
+            return sequentialTotal.takeIf { it > 0 } ?: practiceQuestions.size
+        }
+    fun practiceDisplayNumber(index: Int): Int {
+        if (practiceSegmentedByType && index in practiceQuestions.indices) {
+            val bucket = practiceQuestions[index].practiceTypeBucket()
+            var position = 0
+            for (i in 0..index) {
+                if (practiceQuestions[i].practiceTypeBucket() == bucket) position++
+            }
+            if (position > 0) return position
+        }
+        return (practiceSequentialStartIndex ?: 0) + index + 1
+    }
     val reciteVisited = mutableStateMapOf<Int, Boolean>()
     private var practiceSequentialUsesReciteProgress = false
     var practiceOptionShuffleSeed by mutableStateOf(0L)
@@ -1935,6 +1961,10 @@ object QuizRepository {
         practiceAiDraftCache.clear()
         clearPracticeAskChat()
         practiceWrongUndoSnapshots.clear()
+        practiceNewlyPracticedSnapshots.clear()
+        practiceSegmentedByType = false
+        practiceSegmentedBankId = null
+        practiceTypeCursorKeys.clear()
         practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()
         selectedItems.forEachIndexed { index, item ->
@@ -2289,6 +2319,11 @@ object QuizRepository {
             .put("seed", practiceOptionShuffleSeed).put("shuffle", sessionShuffle)
             .put("progressKey", practiceSequentialBankId).put("offset", practiceSequentialStartIndex)
             .put("total", sequentialTotal).put("next", practiceSequentialNextIndexAfterComplete)
+            .put("segmentedByType", practiceSegmentedByType)
+            .put("segmentedBankId", practiceSegmentedBankId)
+            .put("typeCursors", JSONObject().apply {
+                practiceTypeCursorKeys.forEach { (bucket, key) -> put(bucket.name, key) }
+            })
     }
 
     fun discardSavedRound() {
@@ -2400,6 +2435,7 @@ object QuizRepository {
             practiceAnswerResults[key] = result.copy(question = items[index].question)
             practiceSessionResults[key] = result.correct
         }
+        practiceSequentialByTypeRestore(round)
         goToPracticeQuestion(round.getInt("index"))
         selectedAnswer = parseOrderedStringArray(round.getJSONArray("selection"))
         return true
@@ -2653,6 +2689,32 @@ object QuizRepository {
                 } else {
                     if (existingIdx >= 0) wrongBook[existingIdx] = priorEntry
                     else wrongBook.add(0, priorEntry)
+                }
+            }
+        }
+        practiceNewlyPracticedSnapshots.remove(sessionKey)?.let { (practicedKey, wasAlreadyPracticed) ->
+            if (!wasAlreadyPracticed) {
+                val parts = practicedKey.split('#', limit = 2)
+                if (parts.size == 2) {
+                    val bId = parts[0]
+                    val qId = parts[1]
+                    val stillAnsweredInSession = practiceAnswerResults.entries.any { (k, r) ->
+                        (practiceQuestionBankIds[k] == bId) && r.question.id == qId && r.hasAnswer()
+                    }
+                    val hasHistoryAttempt = studyRecords.any { record ->
+                        record.id != continuedRecordId && record.questionResults.any { r ->
+                            (r.sourceBankId ?: record.bankId) == bId && r.question.id == qId && r.hasAnswer()
+                        }
+                    }
+                    if (!stillAnsweredInSession && !hasHistoryAttempt) {
+                        val bankIndex = banks.indexOfFirst { it.id == bId }
+                        if (bankIndex >= 0) {
+                            val target = banks[bankIndex]
+                            if (qId in target.practicedIds) {
+                                banks[bankIndex] = target.copy(practicedIds = target.practicedIds - qId)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3405,20 +3467,25 @@ object QuizRepository {
         )
 
         // AI 临时答案只用于当前练习会话判定，不写回题库，也不据此改动错题本。
-        if (temporaryReferenceAnswer == null && result.autoScored) {
-            if (bank != null) {
-                val priorEntry = wrongBook.firstOrNull { it.bankId == bank.id && it.question.id == question.id }
-                practiceWrongUndoSnapshots[sessionKey] = "${bank.id}#${question.id}" to priorEntry
+        if (temporaryReferenceAnswer == null) {
+            if (bank != null && (result.userAnswer.any { it.isNotBlank() } || result.userBlankAnswers.any { it.isNotBlank() })) {
+                markPracticedLive(sessionKey, bank.id, question.id)
             }
-            if (result.correct) {
-                markWrongQuestionRight(bank = bank, question = question)
-            } else {
-                addWrongQuestion(
-                    bank = bank,
-                    question = question,
-                    userAnswer = result.userAnswer,
-                    source = currentPracticeWrongSource()
-                )
+            if (result.autoScored) {
+                if (bank != null) {
+                    val priorEntry = wrongBook.firstOrNull { it.bankId == bank.id && it.question.id == question.id }
+                    practiceWrongUndoSnapshots[sessionKey] = "${bank.id}#${question.id}" to priorEntry
+                }
+                if (result.correct) {
+                    markWrongQuestionRight(bank = bank, question = question)
+                } else {
+                    addWrongQuestion(
+                        bank = bank,
+                        question = question,
+                        userAnswer = result.userAnswer,
+                        source = currentPracticeWrongSource()
+                    )
+                }
             }
         }
         persist()
@@ -3456,6 +3523,9 @@ object QuizRepository {
                 sourceBankName = bank?.name
             )
             if (temporaryAnswer == null) {
+                if (bank != null && (result.userAnswer.any { it.isNotBlank() } || result.userBlankAnswers.any { it.isNotBlank() })) {
+                    markPracticedLive(sessionKey, bank.id, question.id)
+                }
                 if (result.autoScored && result.correct) {
                     markWrongQuestionRight(bank = bank, question = question)
                 } else if (result.autoScored) {
@@ -5973,6 +6043,10 @@ object QuizRepository {
         practiceAiDraftCache.clear()
         clearPracticeAskChat()
         practiceWrongUndoSnapshots.clear()
+        practiceNewlyPracticedSnapshots.clear()
+        practiceSegmentedByType = false
+        practiceSegmentedBankId = null
+        practiceTypeCursorKeys.clear()
         practiceIsWrongBookSession = false
         practiceOptionShuffleSeed = System.currentTimeMillis()
         practiceStartedAt = null
@@ -5985,6 +6059,280 @@ object QuizRepository {
         reciteVisited.clear()
         practiceSequentialUsesReciteProgress = false
         practiceSequentialNextIndexAfterComplete = null
+    }
+
+    private fun practiceSequentialByTypeRestore(round: JSONObject) {
+        practiceSegmentedByType = round.optBoolean("segmentedByType", false)
+        practiceSegmentedBankId = round.optString("segmentedBankId").takeIf { it.isNotBlank() }
+        practiceTypeCursorKeys.clear()
+        round.optJSONObject("typeCursors")?.let { cursors ->
+            cursors.keys().forEach { key ->
+                val bucket = PracticeTypeBucket.fromNameOrNull(key) ?: return@forEach
+                val sessionKey = cursors.optString(key)
+                if (sessionKey.isNotBlank() && sessionKey in practiceQuestionSessionKeys) {
+                    practiceTypeCursorKeys[bucket] = sessionKey
+                }
+            }
+        }
+    }
+
+    private fun markPracticedLive(sessionKey: String, bankId: String, questionId: String) {
+        val bankIndex = banks.indexOfFirst { it.id == bankId }
+        if (bankIndex < 0) return
+        val bank = banks[bankIndex]
+        val wasAlready = questionId in bank.practicedIds
+        practiceNewlyPracticedSnapshots.putIfAbsent(sessionKey, "$bankId#$questionId" to wasAlready)
+        if (!wasAlready) {
+            banks[bankIndex] = bank.copy(practicedIds = bank.practicedIds + questionId)
+        }
+    }
+
+    private fun syncCurrentPracticeTypeCursor() {
+        val question = currentPracticeQuestion() ?: return
+        val key = currentPracticeSessionKey() ?: return
+        practiceTypeCursorKeys[question.practiceTypeBucket()] = key
+    }
+
+    fun effectivePracticedIdsForBank(bankId: String): Set<String> {
+        val persisted = banks.firstOrNull { it.id == bankId }?.practicedIds.orEmpty()
+        val live = practiceAnswerResults.entries
+            .filter { (sessionKey, result) ->
+                practiceQuestionBankIds[sessionKey] == bankId && result.hasAnswer()
+            }
+            .map { (_, result) -> result.question.id }
+            .toSet()
+        return if (live.isEmpty()) persisted else persisted + live
+    }
+
+    fun bankOverviewProgress(bankId: String): BankOverviewProgress? {
+        val bank = banks.firstOrNull { it.id == bankId } ?: return null
+        val activeQuestions = bank.questions.filterNot { isQuestionSlashed(bank.id, it) }
+        val activeIds = activeQuestions.map { it.id }.toSet()
+        val practicedIds = effectivePracticedIdsForBank(bankId)
+        val bucketByQuestionId = activeQuestions.associate { it.id to it.practiceTypeBucket() }
+
+        val hasActiveContinuedRecord = practiceQuestions.isNotEmpty() && !continuedRecordId.isNullOrBlank()
+        val historicalRecords = if (hasActiveContinuedRecord) {
+            studyRecords.filterNot { it.id == continuedRecordId }
+        } else {
+            studyRecords.toList()
+        }
+        val sessions = studySessions(historicalRecords, setOf(bankId), null, false)
+        var totalMs = sessions.sumOf { it.duration }
+
+        var overallGraded = 0
+        var overallCorrect = 0
+        val gradedByBucket = mutableMapOf<PracticeTypeBucket, Int>()
+        val correctByBucket = mutableMapOf<PracticeTypeBucket, Int>()
+
+        sessions.flatMap { it.answers }.forEach { attempt ->
+            if (!attempt.graded) return@forEach
+            val qId = attempt.result.question.id
+            if (qId !in activeIds) return@forEach
+            val bucket = bucketByQuestionId[qId] ?: attempt.result.question.practiceTypeBucket()
+            overallGraded++
+            gradedByBucket[bucket] = (gradedByBucket[bucket] ?: 0) + 1
+            if (attempt.result.correct) {
+                overallCorrect++
+                correctByBucket[bucket] = (correctByBucket[bucket] ?: 0) + 1
+            }
+        }
+
+        // Include active (not yet flushed) practice session time and graded answers for this bank
+        if (practiceQuestions.isNotEmpty()) {
+            practiceQuestionSessionKeys.forEach { sessionKey ->
+                if (practiceQuestionBankIds[sessionKey] != bankId) return@forEach
+                val submitted = practiceAnswerResults[sessionKey]
+                if (submitted != null) {
+                    totalMs += submitted.elapsedMs?.takeIf { it > 0 } ?: 0L
+                    if (submitted.hasAnswer() && submitted.autoScored && submitted.question.id in activeIds) {
+                        val bucket = bucketByQuestionId[submitted.question.id] ?: submitted.question.practiceTypeBucket()
+                        overallGraded++
+                        gradedByBucket[bucket] = (gradedByBucket[bucket] ?: 0) + 1
+                        if (submitted.correct) {
+                            overallCorrect++
+                            correctByBucket[bucket] = (correctByBucket[bucket] ?: 0) + 1
+                        }
+                    }
+                } else {
+                    totalMs += practiceTime.read(sessionKey)?.takeIf { it > 0 } ?: 0L
+                }
+            }
+        }
+
+        val wrongByBucket = wrongBook
+            .filter { it.bankId == bankId && it.question.id in activeIds && it.status != WrongStatus.MASTERED.label }
+            .groupingBy { bucketByQuestionId[it.question.id] ?: it.question.practiceTypeBucket() }
+            .eachCount()
+
+        val items = PracticeTypeBucket.entries.mapNotNull { bucket ->
+            val groupQuestions = activeQuestions.filter { it.practiceTypeBucket() == bucket }
+            if (groupQuestions.isEmpty()) return@mapNotNull null
+            val answered = groupQuestions.count { it.id in practicedIds }
+            BankTypeProgressItem(
+                bucket = bucket,
+                totalCount = groupQuestions.size,
+                answeredCount = answered,
+                gradedCount = gradedByBucket[bucket] ?: 0,
+                correctCount = correctByBucket[bucket] ?: 0,
+                wrongBookCount = wrongByBucket[bucket] ?: 0
+            )
+        }
+        val totalCount = activeQuestions.size
+        val answeredCount = activeQuestions.count { it.id in practicedIds }
+        val overallAccuracy = if (overallGraded <= 0) null else {
+            ((overallCorrect * 100f) / overallGraded).toInt().coerceIn(0, 100)
+        }
+        return BankOverviewProgress(
+            bankId = bankId,
+            totalCount = totalCount,
+            answeredCount = answeredCount,
+            elapsedMinutes = computeElapsedMinutes(totalMs),
+            overallAccuracyPercent = overallAccuracy,
+            items = items
+        )
+    }
+
+    fun resetBankPracticedProgress(context: Context, bankId: String): Boolean {
+        appContext = context.applicationContext
+        val index = banks.indexOfFirst { it.id == bankId }
+        if (index < 0) return false
+        val bank = banks[index]
+        banks[index] = bank.copy(practicedIds = emptySet())
+        practiceSequentialProgress["BANK:$bankId"] = 0
+        practiceReciteSequentialProgress["BANK:$bankId"] = 0
+        if (practiceSegmentedBankId == bankId) {
+            practiceNewlyPracticedSnapshots.keys
+                .filter { practiceQuestionBankIds[it] == bankId }
+                .forEach { practiceNewlyPracticedSnapshots.remove(it) }
+        }
+        persist()
+        return true
+    }
+
+    fun currentPracticeTypeBucket(): PracticeTypeBucket? = currentPracticeQuestion()?.practiceTypeBucket()
+
+    fun practiceIndexesForTypeBucket(bucket: PracticeTypeBucket): List<Int> =
+        practiceQuestions.indices.filter { practiceQuestions[it].practiceTypeBucket() == bucket }
+
+    fun activePracticeSingleBankId(): String? {
+        if (practiceQuestions.isEmpty()) return null
+        if (practiceIsWrongBookSession || isVariantSubPractice) return null
+        if (practiceSourceLabel in setOf("错题本", "今日复习", "收藏夹")) return null
+        if (practiceSegmentedByType && !practiceSegmentedBankId.isNullOrBlank()) {
+            return practiceSegmentedBankId
+        }
+        if (practiceSessionScopeType in listOf(PRACTICE_SCOPE_GROUP, MULTI)) return null
+        val distinctBankIds = practiceQuestionSessionKeys.mapNotNull { practiceQuestionBankIds[it] }.distinct()
+        return distinctBankIds.singleOrNull()
+    }
+
+    fun startBankSegmentedPractice(
+        bankId: String,
+        initialBucket: PracticeTypeBucket? = null,
+        chapter: ChapterPracticeScope? = null,
+        reciteMode: Boolean = false
+    ): Boolean {
+        val bank = banks.firstOrNull { it.id == bankId } ?: return false
+        val pool = if (chapter == null) activePracticePoolSources(bank) else chapterPracticeSources(chapter)
+        if (pool.isEmpty()) return false
+
+        if (practiceQuestions.isNotEmpty()) {
+            finishPracticeSessionIfNeeded(advanceSequentialProgress = false, saveNow = false)
+        }
+
+        // Group strictly by PracticeTypeBucket order while preserving question order and matchingGroupId contiguity
+        val orderedItems = PracticeTypeBucket.entries.flatMap { bucket ->
+            val bucketItems = pool.filter { it.question.practiceTypeBucket() == bucket }
+            if (bucket != PracticeTypeBucket.MATCHING) {
+                bucketItems
+            } else {
+                val grouped = LinkedHashMap<String, MutableList<PracticeQuestionSource>>()
+                bucketItems.forEach { item ->
+                    grouped.getOrPut(item.question.matchingGroupId) { mutableListOf() }.add(item)
+                }
+                grouped.values.flatten()
+            }
+        }
+        if (orderedItems.isEmpty()) return false
+
+        val label = chapter?.let { "${bank.name} · ${it.titleIn(bank)}" } ?: bank.name
+        val started = startPracticeSession(
+            questionCount = orderedItems.size,
+            allowedTypes = QuestionType.entries.toSet(),
+            sourceItems = orderedItems,
+            sourceLabel = label,
+            randomize = false,
+            practiceMode = PRACTICE_MODE_INSTANT,
+            batchGroupSize = orderedItems.size,
+            sessionScopeType = PRACTICE_SCOPE_BANK,
+            sessionScopeName = bank.name,
+            reciteMode = reciteMode
+        )
+        if (!started) return false
+
+        practiceSegmentedByType = true
+        practiceSegmentedBankId = bank.id
+        practiceTypeCursorKeys.clear()
+
+        val practiced = effectivePracticedIdsForBank(bank.id)
+        val nonEmptyBuckets = PracticeTypeBucket.entries.filter { practiceIndexesForTypeBucket(it).isNotEmpty() }
+        nonEmptyBuckets.forEach { bucket ->
+            val indexes = practiceIndexesForTypeBucket(bucket)
+            val firstUnpracticed = indexes.firstOrNull { practiceQuestions[it].id !in practiced } ?: indexes.first()
+            practiceSessionKeyAt(firstUnpracticed)?.let { practiceTypeCursorKeys[bucket] = it }
+        }
+
+        val targetBucket = initialBucket?.takeIf { it in nonEmptyBuckets }
+            ?: nonEmptyBuckets.firstOrNull { bucket ->
+                practiceIndexesForTypeBucket(bucket).any { practiceQuestions[it].id !in practiced }
+            }
+            ?: nonEmptyBuckets.first()
+        val targetCursorKey = practiceTypeCursorKeys[targetBucket]
+        val targetIndex = targetCursorKey?.let { practiceQuestionSessionKeys.indexOf(it) }?.takeIf { it >= 0 }
+            ?: practiceIndexesForTypeBucket(targetBucket).first()
+        practiceIndex = targetIndex
+        restorePracticeSelectionForCurrentQuestion()
+        return true
+    }
+
+    fun switchPracticeToTypeBucket(bucket: PracticeTypeBucket): Boolean {
+        if (practiceQuestions.isEmpty()) return false
+        val indexes = practiceIndexesForTypeBucket(bucket)
+        if (indexes.isNotEmpty()) {
+            val savedKey = practiceTypeCursorKeys[bucket]
+            val cursorIndex = savedKey?.let { practiceQuestionSessionKeys.indexOf(it) }
+                ?.takeIf { it in indexes }
+            val targetIndex = if (cursorIndex != null) {
+                cursorIndex
+            } else {
+                val singleBankId = activePracticeSingleBankId()
+                if (singleBankId != null) {
+                    val practiced = effectivePracticedIdsForBank(singleBankId)
+                    indexes.firstOrNull { practiceQuestions[it].id !in practiced } ?: indexes.first()
+                } else {
+                    indexes.firstOrNull { idx ->
+                        val k = practiceSessionKeyAt(idx)
+                        k == null || k !in practiceAnswerResults
+                    } ?: indexes.first()
+                }
+            }
+            if (practiceMode == PRACTICE_MODE_BATCH) {
+                val minIdx = practiceCurrentBatchStartIndex()
+                val maxIdx = practiceCurrentBatchEndIndex()
+                if (targetIndex !in minIdx..maxIdx) {
+                    val singleBankId = activePracticeSingleBankId()
+                    if (singleBankId != null) {
+                        return startBankSegmentedPractice(singleBankId, initialBucket = bucket, reciteMode = practiceSessionReciteMode)
+                    }
+                    return false
+                }
+            }
+            goToPracticeQuestion(targetIndex)
+            return true
+        }
+        val singleBankId = activePracticeSingleBankId() ?: return false
+        return startBankSegmentedPractice(singleBankId, initialBucket = bucket, reciteMode = practiceSessionReciteMode)
     }
 
     private fun restorePracticeSelectionForCurrentQuestion() {
@@ -6010,6 +6358,7 @@ object QuizRepository {
         } else {
             null
         }
+        syncCurrentPracticeTypeCursor()
     }
 
 

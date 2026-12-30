@@ -2,23 +2,35 @@ package com.yiqiu.shirohaquiz.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -26,13 +38,17 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.R
@@ -40,8 +56,11 @@ import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import com.yiqiu.shirohaquiz.state.BankOverviewProgress
+import com.yiqiu.shirohaquiz.state.BankTypeProgressItem
 import com.yiqiu.shirohaquiz.state.DEFAULT_BANK_GROUP_NAME
 import com.yiqiu.shirohaquiz.state.ChapterPracticeScope
+import com.yiqiu.shirohaquiz.state.PracticeTypeBucket
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
 import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
@@ -52,6 +71,7 @@ import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
+import com.yiqiu.shirohaquiz.ui.components.icon
 import com.yiqiu.shirohaquiz.ui.components.shirohaNoRippleClickable
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
@@ -65,6 +85,7 @@ fun BankDetailScreen(
     bankId: String?,
     onBack: () -> Unit,
     onGoPractice: (String) -> Unit,
+    onStartSegmentedPractice: (String, PracticeTypeBucket?) -> Unit = { id, _ -> onGoPractice(id) },
     onGoExam: () -> Unit,
     onOpenReview: () -> Unit,
     onPracticeChapter: (ChapterPracticeScope) -> Unit,
@@ -81,6 +102,8 @@ fun BankDetailScreen(
     var showSlashedList by remember(bank?.id) { mutableStateOf(false) }
     var showChapters by remember(bank?.id) { mutableStateOf(false) }
     var showDeleteBankConfirm by remember(bank?.id) { mutableStateOf(false) }
+    var showResetProgressConfirm by remember(bank?.id) { mutableStateOf(false) }
+    var selectedOverviewTab by rememberSaveable(bank?.id) { mutableIntStateOf(0) }
 
     BackHandler(enabled = showSlashedList) { showSlashedList = false }
 
@@ -142,65 +165,44 @@ fun BankDetailScreen(
             return
         }
 
-        GlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "题库摘要",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusChip("${bank.questions.size} 题", selected = true)
-                StatusChip(bank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME }, selected = false)
-                Spacer(Modifier.weight(1f))
-                SlashedBankChip(
-                    count = QuizRepository.slashedQuestionCount(bank.id),
-                    onClick = { showSlashedList = true }
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = "单选 ${bank.questions.count { it.type == QuestionType.SINGLE }} · 多选 ${bank.questions.count { it.type == QuestionType.MULTIPLE }} · 判断 ${bank.questions.count { it.type == QuestionType.JUDGE }} · 主观 ${bank.questions.count { it.type == QuestionType.BLANK || it.type == QuestionType.SHORT }}",
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (showResetProgressConfirm) {
+            AlertDialog(
+                onDismissRequest = { showResetProgressConfirm = false },
+                title = { Text("重置本库答题进度？") },
+                text = { Text("将清零“${bank.name}”的累计已练进度与顺序刷题位置，不会删除错题本、收藏、笔记或历史记录。") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            QuizRepository.resetBankPracticedProgress(context, bank.id)
+                            showResetProgressConfirm = false
+                        }
+                    ) { Text("确认重置") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showResetProgressConfirm = false }) { Text("取消") }
+                }
             )
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    text = "单独练习",
-                    primary = true,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    fillWidthContent = true,
-                    onClick = { onGoPractice(bank.id) }
-                )
-                ActionPillButton(
-                    icon = Icons.Rounded.Timer,
-                    text = "模拟考试",
-                    primary = false,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp),
-                    fillWidthContent = true,
-                    onClick = onGoExam
-                )
-            }
+        }
+
+        val overview = QuizRepository.bankOverviewProgress(bank.id)
+        if (overview != null) {
+            BankOverviewInfoCard(
+                groupName = bank.groupName.ifBlank { DEFAULT_BANK_GROUP_NAME },
+                overview = overview,
+                slashedCount = QuizRepository.slashedQuestionCount(bank.id),
+                onOpenSlashed = { showSlashedList = true },
+                onResetProgress = { showResetProgressConfirm = true },
+                onStartMainPractice = { onStartSegmentedPractice(bank.id, null) },
+                onOpenCustomPractice = { onGoPractice(bank.id) },
+                onGoExam = onGoExam
+            )
+
+            BankTypeProgressCard(
+                overview = overview,
+                selectedTab = selectedOverviewTab,
+                onSelectTab = { selectedOverviewTab = it },
+                onSelectBucket = { bucket -> onStartSegmentedPractice(bank.id, bucket) }
+            )
         }
 
         GlassCard {
@@ -261,6 +263,490 @@ fun BankDetailScreen(
                     primary = false,
                     onClick = { showDeleteBankConfirm = true }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BankOverviewInfoCard(
+    groupName: String,
+    overview: BankOverviewProgress,
+    slashedCount: Int,
+    onOpenSlashed: () -> Unit,
+    onResetProgress: () -> Unit,
+    onStartMainPractice: () -> Unit,
+    onOpenCustomPractice: () -> Unit,
+    onGoExam: () -> Unit
+) {
+    val primaryCta = when {
+        overview.totalCount <= 0 -> "暂无题目"
+        overview.answeredCount <= 0 -> "开始答题"
+        overview.answeredCount >= overview.totalCount -> "重新查看"
+        else -> "继续答题"
+    }
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "答题信息",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            StatusChip(
+                text = overview.statusLabel,
+                selected = overview.answeredCount > 0
+            )
+            SlashedBankChip(count = slashedCount, onClick = onOpenSlashed)
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StatusChip(groupName, selected = false)
+            Text(
+                text = "已作答 ${overview.elapsedMinutes} 分钟",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (overview.answeredCount > 0) {
+                TextButton(
+                    onClick = onResetProgress,
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text("重置", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OverviewMetricTile(
+                value = "${overview.answeredCount} / ${overview.totalCount}",
+                label = "已作答",
+                modifier = Modifier.weight(1f)
+            )
+            OverviewMetricTile(
+                value = overview.overallAccuracyPercent?.let { "$it%" } ?: "—",
+                label = "正确率",
+                modifier = Modifier.weight(1f)
+            )
+            OverviewMetricTile(
+                value = "${overview.progressPercent}%",
+                label = "答题进度",
+                highlight = overview.answeredCount > 0,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        ActionPillButton(
+            icon = Icons.Rounded.PlayArrow,
+            text = primaryCta,
+            primary = true,
+            enabled = overview.totalCount > 0,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            fillWidthContent = true,
+            onClick = onStartMainPractice
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ActionPillButton(
+                icon = Icons.Rounded.Tune,
+                text = "自定义练习",
+                primary = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                fillWidthContent = true,
+                onClick = onOpenCustomPractice
+            )
+            ActionPillButton(
+                icon = Icons.Rounded.Timer,
+                text = "模拟考试",
+                primary = false,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp),
+                fillWidthContent = true,
+                onClick = onGoExam
+            )
+        }
+    }
+}
+
+@Composable
+private fun OverviewMetricTile(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = if (highlight) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite68,
+        border = BorderStroke(
+            ShirohaDimens.Hairline,
+            if (highlight) ShirohaColors.LineSelected else ShirohaColors.LineSoft
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = if (highlight) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun BankTypeProgressCard(
+    overview: BankOverviewProgress,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    onSelectBucket: (PracticeTypeBucket) -> Unit
+) {
+    GlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OverviewSectionTab(
+                text = "答题进度",
+                selected = selectedTab == 0,
+                onClick = { onSelectTab(0) }
+            )
+            OverviewSectionTab(
+                text = "正确率详情",
+                selected = selectedTab == 1,
+                onClick = { onSelectTab(1) }
+            )
+        }
+        Spacer(Modifier.height(2.dp))
+        HorizontalDivider(color = ShirohaColors.LineSoft)
+        Spacer(Modifier.height(10.dp))
+
+        if (overview.items.isEmpty()) {
+            NoticeCard("当前题库暂无可练习题目（可能已全部斩题）。", warning = false)
+            return@GlassCard
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isWideTable = maxWidth >= 480.dp
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (isWideTable) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "题型",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(104.dp)
+                        )
+                        Text(
+                            text = if (selectedTab == 0) "进度" else "正确率",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (selectedTab == 0) "已作答" else "未掌握",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(58.dp)
+                        )
+                        Text(
+                            text = "总题数",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(58.dp)
+                        )
+                        Text(
+                            text = "操作",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.End,
+                            modifier = Modifier.width(54.dp)
+                        )
+                    }
+                    HorizontalDivider(color = ShirohaColors.LineSoft)
+                }
+
+                overview.items.forEachIndexed { index, item ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            color = ShirohaColors.LineSoft.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        )
+                    }
+                    BankTypeProgressRow(
+                        item = item,
+                        showAccuracyMode = selectedTab == 1,
+                        isWideTable = isWideTable,
+                        onClick = { onSelectBucket(item.bucket) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverviewSectionTab(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(3.dp)
+                .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
+                )
+        )
+    }
+}
+
+@Composable
+private fun BankTypeProgressRow(
+    item: BankTypeProgressItem,
+    showAccuracyMode: Boolean,
+    isWideTable: Boolean,
+    onClick: () -> Unit
+) {
+    val barRatio = if (showAccuracyMode) {
+        (item.accuracyPercent ?: 0) / 100f
+    } else {
+        item.progressRatio
+    }
+    val percentText = if (showAccuracyMode) {
+        item.accuracyPercent?.let { "$it%" } ?: "—"
+    } else {
+        "${item.progressPercent}%"
+    }
+    val barFillColor = when {
+        showAccuracyMode && item.accuracyPercent != null && item.accuracyPercent!! < 60 -> ShirohaColors.StateDanger
+        showAccuracyMode && item.accuracyPercent != null && item.accuracyPercent!! >= 85 -> ShirohaColors.StateSuccess
+        !showAccuracyMode && item.isCompleted -> ShirohaColors.StateSuccess
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val actionLabel = when {
+        item.isCompleted -> "查看"
+        item.answeredCount > 0 -> "继续"
+        else -> "去练"
+    }
+
+    if (isWideTable) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.width(104.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = item.bucket.icon(),
+                    contentDescription = null,
+                    tint = if (item.answeredCount > 0) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = item.bucket.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+                ) {
+                    if (barRatio > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(barRatio.coerceIn(0.03f, 1f))
+                                .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                                .background(barFillColor)
+                        )
+                    }
+                }
+                Text(
+                    text = percentText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.width(40.dp)
+                )
+            }
+            Text(
+                text = if (showAccuracyMode) item.wrongBookCount.toString() else item.answeredCount.toString(),
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (showAccuracyMode && item.wrongBookCount > 0) ShirohaColors.StateDanger else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(58.dp)
+            )
+            Text(
+                text = item.totalCount.toString(),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(58.dp)
+            )
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(54.dp)
+            )
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = item.bucket.icon(),
+                    contentDescription = null,
+                    tint = if (item.answeredCount > 0) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = item.bucket.label,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = if (showAccuracyMode) {
+                        "错题 ${item.wrongBookCount} · $percentText"
+                    } else {
+                        "${item.answeredCount} / ${item.totalCount} · $percentText"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(7.dp)
+                    .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
+            ) {
+                if (barRatio > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(barRatio.coerceIn(0.03f, 1f))
+                            .clip(RoundedCornerShape(ShirohaRadius.Pill))
+                            .background(barFillColor)
+                    )
+                }
             }
         }
     }
