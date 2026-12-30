@@ -61,14 +61,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yiqiu.shirohaquiz.BuildConfig
 import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.ExamSummary
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
+import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.EmptyStateIllustration
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
+import com.yiqiu.shirohaquiz.ui.components.InlineBlankUiState
 import com.yiqiu.shirohaquiz.ui.components.QuestionInkToolbar
 import com.yiqiu.shirohaquiz.ui.components.rememberQuestionInkController
 import com.yiqiu.shirohaquiz.ui.components.questionInkLayer
@@ -85,6 +88,8 @@ import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
 import com.yiqiu.shirohaquiz.ui.components.MathText
+import com.yiqiu.shirohaquiz.ui.text.InlineBlankSupport
+import com.yiqiu.shirohaquiz.ui.text.InlineBlankVerdict
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
@@ -861,20 +866,65 @@ private fun ActiveExamPanel(
             }
         }
         Spacer(Modifier.height(18.dp))
+        val examQuestionKey = QuizRepository.examKey(examQuestion)
+        val examCurrentAnswer = QuizRepository.examAnswers[examQuestionKey].orEmpty()
+        val examAutoFormatCode = QuizRepository.codeBlockAutoFormatEnabled
+        val examBlankPlan = remember(
+            examQuestionKey,
+            examQuestion.type,
+            examQuestion.question,
+            examQuestion.blankAnswers,
+            examAutoFormatCode
+        ) {
+            val expectedCount = InlineBlankSupport.expectedBlankCount(examQuestion)
+            if (expectedCount <= 0) {
+                null
+            } else {
+                InlineBlankSupport.prepareInlineBlanks(
+                    rawText = examQuestion.question,
+                    expectedCount = expectedCount,
+                    autoDetectCode = examAutoFormatCode,
+                    mathRenderingActive = BuildConfig.MATH_RENDERING_ENABLED
+                )
+            }
+        }
+        val examBlankState = examBlankPlan?.let { plan ->
+            val structured = MultiBlankSupport.hasStructuredAnswers(examQuestion)
+            val values = if (structured) {
+                MultiBlankSupport.padUserAnswers(examCurrentAnswer, plan.expectedCount)
+            } else {
+                listOf(examCurrentAnswer.firstOrNull().orEmpty())
+            }
+            InlineBlankUiState(
+                questionId = examQuestionKey,
+                plan = plan,
+                values = values,
+                enabled = !QuizRepository.examFinished,
+                verdicts = List(plan.expectedCount) { InlineBlankVerdict.NEUTRAL },
+                onValueChange = { index, text ->
+                    if (structured) {
+                        QuizRepository.updateExamBlankAnswer(index, text)
+                    } else {
+                        QuizRepository.updateExamTextAnswer(text)
+                    }
+                }
+            )
+        }
         if (examQuestion.isMatching) {
             MatchingPanel(examQuestion, displayOptions.map { MatchingChoice(it.originalKey, it.displayKey, it.text) },
                 true, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem")) { key ->
                 com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(examContext, examView)
                 QuizRepository.toggleExamAnswer(key, false)
             }
-        } else MathText(
+        } else CodeRichText(
             text = examQuestion.question,
             modifier = Modifier.questionInkLayer(questionInk, "stem"),
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = QuizRepository.questionFontSizeSp().sp,
                 lineHeight = QuizRepository.questionLineHeightSp().sp
             ),
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.SemiBold,
+            inlineBlank = examBlankState
         )
         if (examQuestion.images.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
@@ -938,7 +988,24 @@ private fun ActiveExamPanel(
 
             QuestionType.BLANK -> {
                 val currentAnswer = QuizRepository.examAnswers[QuizRepository.examKey(examQuestion)].orEmpty()
-                if (MultiBlankSupport.hasStructuredAnswers(examQuestion)) {
+                if (examBlankPlan != null) {
+                    val filledCount = if (MultiBlankSupport.hasStructuredAnswers(examQuestion)) {
+                        MultiBlankSupport.padUserAnswers(currentAnswer, examBlankPlan.expectedCount)
+                            .count { it.isNotBlank() }
+                    } else {
+                        if (currentAnswer.any { it.isNotBlank() }) 1 else 0
+                    }
+                    val hintText = if (examBlankPlan.expectedCount > 1) {
+                        "点击题干或代码中的填空框直接作答（已填 $filledCount / ${examBlankPlan.expectedCount} 空）"
+                    } else {
+                        "点击题干中的填空框直接作答"
+                    }
+                    Text(
+                        text = hintText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (MultiBlankSupport.hasStructuredAnswers(examQuestion)) {
                     MultiBlankAnswerInputs(
                         blankCount = examQuestion.blankAnswers.size,
                         values = currentAnswer,

@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.yiqiu.shirohaquiz.R
+import com.yiqiu.shirohaquiz.BuildConfig
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionConversationMessage
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionAnalysis
 import com.yiqiu.shirohaquiz.ai.ShirohaAiClient
@@ -158,6 +159,7 @@ import com.yiqiu.shirohaquiz.ui.components.AiAnalysisFillPanel
 import com.yiqiu.shirohaquiz.ui.components.AnalysisRichText
 import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
+import com.yiqiu.shirohaquiz.ui.components.InlineBlankUiState
 import com.yiqiu.shirohaquiz.ui.components.QuestionInkToolbar
 import com.yiqiu.shirohaquiz.ui.components.rememberQuestionInkController
 import com.yiqiu.shirohaquiz.ui.components.questionInkLayer
@@ -176,6 +178,8 @@ import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaSpacing
 import com.yiqiu.shirohaquiz.ui.components.MathText
+import com.yiqiu.shirohaquiz.ui.text.InlineBlankSupport
+import com.yiqiu.shirohaquiz.ui.text.InlineBlankVerdict
 import com.yiqiu.shirohaquiz.ui.text.LatexDisplayFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1578,6 +1582,79 @@ fun PracticeScreen(
             } else {
                 "第 $displayNumber / $displayTotal 题"
             }
+            val autoFormatCode = QuizRepository.codeBlockAutoFormatEnabled
+            val inlineBlankPlan = remember(
+                currentSessionKey,
+                question.type,
+                question.question,
+                question.blankAnswers,
+                autoFormatCode
+            ) {
+                val expectedCount = InlineBlankSupport.expectedBlankCount(question)
+                if (expectedCount <= 0) {
+                    null
+                } else {
+                    InlineBlankSupport.prepareInlineBlanks(
+                        rawText = question.question,
+                        expectedCount = expectedCount,
+                        autoDetectCode = autoFormatCode,
+                        mathRenderingActive = BuildConfig.MATH_RENDERING_ENABLED
+                    )
+                }
+            }
+            val inlineTempRef = currentMissingAnswerAiState
+                .takeIf { it.status == MissingAnswerAiReferenceStatus.READY && it.referenceAnswer.isNotEmpty() }
+                ?.referenceAnswer
+            val inlineBlankState = inlineBlankPlan?.let { plan ->
+                val structured = MultiBlankSupport.hasStructuredAnswers(question)
+                val values = if (structured) {
+                    MultiBlankSupport.padUserAnswers(displayedSelection, plan.expectedCount)
+                } else {
+                    listOf(displayedSelection.firstOrNull().orEmpty())
+                }
+                val verdicts = when {
+                    isReciteMode && !shouldRevealRecite -> List(plan.expectedCount) { InlineBlankVerdict.MASKED }
+                    isReciteMode && shouldRevealRecite -> List(plan.expectedCount) { InlineBlankVerdict.REVEALED }
+                    effectiveResult != null && effectiveResult.autoScored -> InlineBlankSupport.evaluateBlankVerdicts(
+                        question = question,
+                        userAnswers = values,
+                        temporaryReferenceAnswer = inlineTempRef
+                    )
+                    else -> List(plan.expectedCount) { InlineBlankVerdict.NEUTRAL }
+                }
+                val revealedAnswers = if (isReciteMode && shouldRevealRecite) {
+                    InlineBlankSupport.primaryReferenceAnswers(
+                        question = question,
+                        expectedCount = plan.expectedCount,
+                        temporaryReferenceAnswer = inlineTempRef
+                    )
+                } else {
+                    emptyList()
+                }
+                InlineBlankUiState(
+                    questionId = currentSessionKey,
+                    plan = plan,
+                    values = values,
+                    enabled = !isSubmitted && !isBatchSubmitted && !isReciteMode,
+                    verdicts = verdicts,
+                    revealedAnswers = revealedAnswers,
+                    onValueChange = { index, text ->
+                        if (structured) {
+                            QuizRepository.updatePracticeBlankAnswer(index, text)
+                        } else {
+                            QuizRepository.updatePracticeTextAnswer(text)
+                        }
+                    },
+                    onMaskedClick = if (isReciteMode && !shouldRevealRecite) {
+                        {
+                            com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(context, view)
+                            flashcardRevealed = true
+                        }
+                    } else {
+                        null
+                    }
+                )
+            }
             if (question.isMatching) {
                 MatchingPanel(question, displayOptions.map { MatchingChoice(it.originalKey, it.displayKey, it.text) },
                     false, Modifier.fillMaxWidth().questionInkLayer(questionInk, "stem"), isReciteMode && shouldRevealRecite) { key ->
@@ -1601,7 +1678,8 @@ fun PracticeScreen(
                     fontSize = QuizRepository.questionFontSizeSp().sp,
                     lineHeight = QuizRepository.questionLineHeightSp().sp
                 ),
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                inlineBlank = inlineBlankState
             )
             if (question.images.isNotEmpty()) {
                 Spacer(Modifier.height(14.dp))
@@ -1666,7 +1744,28 @@ fun PracticeScreen(
                 }
 
                 QuestionType.BLANK -> {
-                    if (isReciteMode) {
+                    if (inlineBlankPlan != null) {
+                        if (!isReciteMode && !isSubmitted && !isBatchSubmitted) {
+                            val filledCount = if (MultiBlankSupport.hasStructuredAnswers(question)) {
+                                MultiBlankSupport.padUserAnswers(displayedSelection, inlineBlankPlan.expectedCount)
+                                    .count { it.isNotBlank() }
+                            } else {
+                                if (displayedSelection.any { it.isNotBlank() }) 1 else 0
+                            }
+                            val hintText = if (inlineBlankPlan.expectedCount > 1) {
+                                "点击题干或代码中的填空框直接作答（已填 $filledCount / ${inlineBlankPlan.expectedCount} 空）"
+                            } else {
+                                "点击题干中的填空框直接作答"
+                            }
+                            Text(
+                                text = hintText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else if (isReciteMode && shouldRevealRecite) {
+                            NoticeCard("背题模式下参考答案已填入对应题空。")
+                        }
+                    } else if (isReciteMode) {
                         NoticeCard("背题模式下直接查看参考答案和解析。")
                     } else if (MultiBlankSupport.hasStructuredAnswers(question)) {
                         MultiBlankAnswerInputs(

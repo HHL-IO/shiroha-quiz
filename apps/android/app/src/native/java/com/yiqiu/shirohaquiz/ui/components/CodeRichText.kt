@@ -32,11 +32,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -59,6 +61,7 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.text.InlineCodeKind
+import com.yiqiu.shirohaquiz.ui.text.InlineBlankSupport
 import com.yiqiu.shirohaquiz.ui.text.JavaCodeFormatter
 import com.yiqiu.shirohaquiz.ui.text.LatexSegmenter
 import com.yiqiu.shirohaquiz.ui.text.RichTextSegment
@@ -82,15 +85,16 @@ fun CodeRichText(
     color: Color = Color.Unspecified,
     fontWeight: FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
-    inOption: Boolean = false
+    inOption: Boolean = false,
+    inlineBlank: InlineBlankUiState? = null
 ) {
     val autoDetect = QuizRepository.codeBlockAutoFormatEnabled
-    val segments = remember(text, autoDetect) {
-        JavaCodeFormatter.splitSegments(text, autoDetect)
+    val segments = remember(text, autoDetect, inlineBlank?.plan) {
+        inlineBlank?.plan?.segments ?: JavaCodeFormatter.splitSegments(text, autoDetect)
     }
     val hasCode = remember(segments) { segments.any { it is RichTextSegment.Code } }
 
-    if (!hasCode) {
+    if (!hasCode && inlineBlank == null) {
         MathText(
             text = text,
             modifier = modifier,
@@ -108,6 +112,18 @@ fun CodeRichText(
     val resolvedColor = color.takeOrElse {
         style.color.takeOrElse { LocalContentColor.current }
     }
+    val focusRequesters = if (inlineBlank != null) {
+        remember(inlineBlank.questionId, inlineBlank.plan.expectedCount) {
+            List(inlineBlank.plan.expectedCount) { FocusRequester() }
+        }
+    } else {
+        emptyList()
+    }
+    val localTexts = if (inlineBlank != null) {
+        remember(inlineBlank.questionId) { mutableStateMapOf<Int, String>() }
+    } else {
+        null
+    }
 
     Column(
         modifier = modifier,
@@ -116,14 +132,27 @@ fun CodeRichText(
         for (segment in segments) {
             when (segment) {
                 is RichTextSegment.Prose -> {
-                    MathText(
-                        text = segment.text,
-                        modifier = Modifier.fillMaxWidth(),
-                        style = style,
-                        color = color,
-                        fontWeight = fontWeight,
-                        maxLines = maxLines
-                    )
+                    if (inlineBlank != null && localTexts != null && InlineBlankSupport.sentinelRegex.containsMatchIn(segment.text)) {
+                        InlineBlankProseText(
+                            text = segment.text,
+                            state = inlineBlank,
+                            localTexts = localTexts,
+                            focusRequesters = focusRequesters,
+                            style = style,
+                            color = resolvedColor,
+                            fontWeight = fontWeight,
+                            isDark = isDark
+                        )
+                    } else {
+                        MathText(
+                            text = segment.text,
+                            modifier = Modifier.fillMaxWidth(),
+                            style = style,
+                            color = color,
+                            fontWeight = fontWeight,
+                            maxLines = maxLines
+                        )
+                    }
                 }
                 is RichTextSegment.Code -> {
                     val baseTextColor = if (inOption) resolvedColor else defaultCodeTextColor(isDark)
@@ -147,12 +176,73 @@ fun CodeRichText(
                             language = segment.language,
                             isDark = isDark,
                             themeSurface = themeSurface,
-                            configuredCodeSp = configuredCodeSp
+                            configuredCodeSp = configuredCodeSp,
+                            inlineBlank = inlineBlank,
+                            localTexts = localTexts,
+                            focusRequesters = focusRequesters
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InlineBlankProseText(
+    text: String,
+    state: InlineBlankUiState,
+    localTexts: MutableMap<Int, String>,
+    focusRequesters: List<FocusRequester>,
+    style: TextStyle,
+    color: Color,
+    fontWeight: FontWeight?,
+    isDark: Boolean
+) {
+    val density = LocalDensity.current
+    val resolvedStyle = remember(style, color, fontWeight) {
+        val baseLineHeight = if (style.lineHeight.isSpecified && style.fontSize.isSpecified) {
+            maxOf(style.lineHeight.value, style.fontSize.value * 1.65f).sp
+        } else if (style.fontSize.isSpecified) {
+            (style.fontSize.value * 1.65f).sp
+        } else {
+            style.lineHeight
+        }
+        style.copy(
+            color = color,
+            fontWeight = fontWeight ?: style.fontWeight,
+            lineHeight = baseLineHeight
+        )
+    }
+    val annotatedResult = remember(text, state.plan.expectedCount) {
+        buildInlineBlankAnnotatedString(AnnotatedString(text), state.plan.expectedCount)
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val availableWidthPx = if (constraints.hasBoundedWidth) {
+            with(density) { maxWidth.roundToPx() }
+        } else {
+            0
+        }
+        val bundle = rememberInlineBlankContents(
+            state = state,
+            blankIndices = annotatedResult.blankIndices,
+            placeholderRanges = annotatedResult.placeholderRanges,
+            localTexts = localTexts,
+            focusRequesters = focusRequesters,
+            textStyle = resolvedStyle,
+            inCodeBlock = false,
+            isDark = isDark,
+            availableWidthPx = availableWidthPx,
+            horizontalScrollActive = false
+        )
+        Text(
+            text = annotatedResult.text,
+            inlineContent = bundle.contentMap,
+            modifier = Modifier.fillMaxWidth(),
+            style = resolvedStyle,
+            color = color,
+            fontWeight = fontWeight
+        )
     }
 }
 
@@ -360,7 +450,10 @@ private fun CodeBlockCard(
     language: String,
     isDark: Boolean,
     themeSurface: Color,
-    configuredCodeSp: Int
+    configuredCodeSp: Int,
+    inlineBlank: InlineBlankUiState? = null,
+    localTexts: MutableMap<Int, String>? = null,
+    focusRequesters: List<FocusRequester> = emptyList()
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -376,19 +469,30 @@ private fun CodeBlockCard(
     var expanded by remember(code) { mutableStateOf(false) }
     val codeScrollState = rememberScrollState()
 
+    val hasInlineBlanks = remember(code, inlineBlank) {
+        inlineBlank != null && localTexts != null && InlineBlankSupport.sentinelRegex.containsMatchIn(code)
+    }
     val allLines = remember(code) { code.lines() }
-    val isLongBlock = allLines.size > CODE_COLLAPSE_LINE_THRESHOLD
+    // 含内联填空的代码块默认完整展开，避免后部题空被折叠隐藏
+    val isLongBlock = !hasInlineBlanks && allLines.size > CODE_COLLAPSE_LINE_THRESHOLD
     val displayedCode = remember(code, expanded, isLongBlock) {
         if (isLongBlock && !expanded) allLines.take(CODE_COLLAPSED_PREVIEW_LINES).joinToString("\n") else code
     }
     val highlighted = remember(displayedCode, isDark, themeSurface) {
         highlightJavaCode(displayedCode, defaultCodeTextColor(isDark), isDark)
     }
-    val codeTextStyle = remember(codeSp) {
+    val inlineAnnotated = remember(highlighted, hasInlineBlanks, inlineBlank?.plan?.expectedCount) {
+        if (hasInlineBlanks && inlineBlank != null) {
+            buildInlineBlankAnnotatedString(highlighted, inlineBlank.plan.expectedCount)
+        } else {
+            null
+        }
+    }
+    val codeTextStyle = remember(codeSp, hasInlineBlanks) {
         TextStyle(
             fontFamily = FontFamily.Monospace,
             fontSize = codeSp.sp,
-            lineHeight = (codeSp * 1.48f).sp
+            lineHeight = (codeSp * if (hasInlineBlanks) 1.78f else 1.48f).sp
         )
     }
     val textMeasurer = rememberTextMeasurer()
@@ -408,10 +512,41 @@ private fun CodeBlockCard(
             } else {
                 0
             }
+            val inlineBundle = if (hasInlineBlanks && inlineBlank != null && localTexts != null && inlineAnnotated != null) {
+                rememberInlineBlankContents(
+                    state = inlineBlank,
+                    blankIndices = inlineAnnotated.blankIndices,
+                    placeholderRanges = inlineAnnotated.placeholderRanges,
+                    localTexts = localTexts,
+                    focusRequesters = focusRequesters,
+                    textStyle = codeTextStyle,
+                    inCodeBlock = true,
+                    isDark = isDark,
+                    availableWidthPx = availableTextWidthPx,
+                    horizontalScrollActive = horizontalMode
+                )
+            } else {
+                null
+            }
             // 只有当前显示出来的代码里确实存在「一行放不下」的长行时，才提供横滑切换
-            val widestLineWidthPx = remember(highlighted, codeTextStyle, availableTextWidthPx, density) {
+            val widestLineWidthPx = remember(
+                highlighted,
+                inlineAnnotated,
+                inlineBundle,
+                codeTextStyle,
+                availableTextWidthPx,
+                density
+            ) {
                 if (availableTextWidthPx <= 0) {
                     0
+                } else if (inlineAnnotated != null && inlineBundle != null) {
+                    textMeasurer.measure(
+                        text = inlineAnnotated.text,
+                        style = codeTextStyle,
+                        softWrap = false,
+                        maxLines = Int.MAX_VALUE,
+                        placeholders = inlineBundle.measurementPlaceholders
+                    ).size.width
                 } else {
                     textMeasurer.measure(
                         text = highlighted,
@@ -456,7 +591,8 @@ private fun CodeBlockCard(
                     }
                     TextButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(code))
+                            val copiedCode = InlineBlankSupport.restorePlaceholdersForCopy(code)
+                            clipboard.setText(AnnotatedString(copiedCode))
                             Toast.makeText(context, "代码已复制", Toast.LENGTH_SHORT).show()
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -470,6 +606,9 @@ private fun CodeBlockCard(
                     }
                 }
 
+                val codeText: AnnotatedString = inlineAnnotated?.text ?: highlighted
+                val codeInlineContent = inlineBundle?.contentMap ?: emptyMap()
+
                 if (horizontalActive) {
                     Box(
                         modifier = Modifier
@@ -482,10 +621,9 @@ private fun CodeBlockCard(
                             )
                     ) {
                         Text(
-                            text = highlighted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = codeSp.sp,
-                            lineHeight = (codeSp * 1.48f).sp,
+                            text = codeText,
+                            inlineContent = codeInlineContent,
+                            style = codeTextStyle,
                             color = defaultCodeTextColor(isDark),
                             textAlign = TextAlign.Start,
                             softWrap = false
@@ -493,7 +631,8 @@ private fun CodeBlockCard(
                     }
                 } else {
                     Text(
-                        text = highlighted,
+                        text = codeText,
+                        inlineContent = codeInlineContent,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
@@ -501,9 +640,7 @@ private fun CodeBlockCard(
                                 end = 12.dp,
                                 bottom = if (isLongBlock) 8.dp else 10.dp
                             ),
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = codeSp.sp,
-                        lineHeight = (codeSp * 1.48f).sp,
+                        style = codeTextStyle,
                         color = defaultCodeTextColor(isDark),
                         textAlign = TextAlign.Start
                     )
