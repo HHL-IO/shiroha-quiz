@@ -395,12 +395,14 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     click(plateBtn);
     assert.equal(stage.classList.contains('is-white-plate'), true);
 
-    // 1:1 natural size then fit
+    // 1:1 natural size then fit: both the image AND its white plate drop the viewport size cap
     click(oneBtn);
     assert.ok(img.classList.contains('is-natural'));
+    assert.ok(stage.classList.contains('is-natural'), '1:1 must also uncap the plate so large originals stay on the white plate');
     assert.equal(stage.style.transform, 'translate(0px, 0px) scale(1)');
     click(fitBtn);
     assert.equal(img.classList.contains('is-natural'), false);
+    assert.equal(stage.classList.contains('is-natural'), false);
     assert.equal(zoomEl.textContent, '100%');
 
     // Invert still applies only as a filter on the image
@@ -415,5 +417,95 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     else globalThis.document = prevDocument;
   }
 })();
+
+// 11. Lightbox item collection: question images never page into analysis images (and vice versa)
+(function testLightboxItemCollection() {
+  const SRC_Q1 = 'data:image/png;base64,QUJD';
+  const SRC_Q2 = 'data:image/png;base64,REVG';
+  const SRC_ANALYSIS = 'data:image/png;base64,R0hJ';
+  const SRC_CHOICE = 'data:image/png;base64,SktM';
+  const feedbackScope = { id: 'p-feedback', querySelectorAll: () => [analysisImg] };
+  const practiceScope = {
+    id: 'practice-card',
+    querySelectorAll: () => [questionImg, analysisImg, choiceImg]
+  };
+  const questionImg = {
+    src: SRC_Q1,
+    getAttribute: k => (k === 'src' ? SRC_Q1 : k === 'alt' ? '题干图' : null),
+    closest: sel => (sel === '#practice-card' ? practiceScope : null)
+  };
+  const analysisImg = {
+    src: SRC_ANALYSIS,
+    getAttribute: k => (k === 'src' ? SRC_ANALYSIS : k === 'alt' ? '解析图' : null),
+    closest: sel => {
+      if (sel === '#practice-card') return practiceScope;
+      if (sel === '#p-feedback' || sel === '.feedback' || sel === '.choice-review') return feedbackScope;
+      return null;
+    }
+  };
+  const choiceImg = {
+    src: SRC_CHOICE,
+    getAttribute: k => (k === 'src' ? SRC_CHOICE : null),
+    closest: sel => {
+      if (sel === '#practice-card') return practiceScope;
+      if (sel === '.choice-media') return {};
+      return null;
+    }
+  };
+
+  assert.equal(imgMod.resolveLightboxScope(analysisImg), feedbackScope, 'clicking an analysis image scopes the lightbox to the analysis area');
+  assert.equal(imgMod.resolveLightboxScope(questionImg), practiceScope);
+
+  const fromQuestion = imgMod.collectLightboxItemsForImg(questionImg);
+  assert.deepEqual(fromQuestion.items.map(it => it.src), [SRC_Q1], 'analysis and choice images must not leak into question lightbox paging');
+  assert.equal(fromQuestion.index, 0);
+
+  const fromAnalysis = imgMod.collectLightboxItemsForImg(analysisImg);
+  assert.deepEqual(fromAnalysis.items.map(it => it.src), [SRC_ANALYSIS]);
+  assert.equal(fromAnalysis.index, 0);
+})();
+
+// 12. Image single-copy storage: normalized stems reference images by marker instead of inlining base64
+assert.equal(imgMod.isSafeMarkerId('img_0001'), true);
+assert.equal(imgMod.isSafeMarkerId('题目图片'), false);
+assert.equal(imgMod.isSafeMarkerId(''), false);
+assert.equal(
+  imgMod.compactDuplicateInlineImages(`前 ![图](${PNG_A}) 后`, [{ id: 'img_0001', dataUrl: PNG_A }]),
+  '前 [[SHIROHA_IMAGE:img_0001]] 后'
+);
+assert.equal(
+  imgMod.compactDuplicateInlineImages(`前 ![图](${PNG_A}) 后`, [{ id: 'img_0001', dataUrl: PNG_B }]),
+  `前 ![图](${PNG_A}) 后`,
+  'non-matching images must stay untouched'
+);
+
+const slimImageQ = api.normalizeQuestion({
+  id: 'slim_img_q', type: 'blank', question: '看图作答：____', answer: ['10'],
+  images: [{ id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'chart.png', order: 1 }]
+});
+assert.ok(slimImageQ.question.includes('[[SHIROHA_IMAGE:img_0001]]'), 'normalize should append a marker for unreferenced images');
+assert.ok(!slimImageQ.question.includes('data:image/'), 'normalized stem must not embed base64');
+assert.equal(slimImageQ.images.length, 1);
+const slimHtml = api.questionHtml(slimImageQ, false, 0, null);
+assert.ok(slimHtml.includes('data-plus-img-id="img_0001"'), 'marker-only stem must still render the image');
+assert.ok(slimHtml.includes(PNG_A));
+
+const legacyDupQ = api.normalizeQuestion({
+  id: 'legacy_dup_q', type: 'single', question: `阅读图 ![同图](${PNG_A}) 选择`,
+  options: [{ key: 'A', text: '甲' }, { key: 'B', text: '乙' }], answer: ['A'],
+  images: [{ id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'same.png', order: 1 }]
+});
+assert.ok(legacyDupQ.question.includes('[[SHIROHA_IMAGE:img_0001]]'), 'duplicated inline base64 should collapse into a marker');
+assert.ok(!legacyDupQ.question.includes('data:image/'), 'legacy duplicated base64 must not persist in stem');
+assert.equal(legacyDupQ.images.length, 1);
+const legacyDupHtml = api.questionHtml(legacyDupQ, false, 0, null);
+assert.equal((legacyDupHtml.match(/data-plus-img-id="img_0001"/g) || []).length, 1, 'collapsed marker must render exactly once');
+
+const slimAgain = api.normalizeQuestion(slimImageQ);
+assert.ok(slimAgain.question.includes('[[SHIROHA_IMAGE:img_0001]]'), 're-normalizing keeps the marker');
+assert.ok(!slimAgain.question.includes('data:image/'), 're-normalizing stays single-copy');
+assert.equal(slimAgain.images.length, 1);
+const slimAgainHtml = api.questionHtml(slimAgain, false, 0, null);
+assert.equal((slimAgainHtml.match(/data-plus-img-id="img_0001"/g) || []).length, 1, 're-normalized stem still renders the image once');
 
 console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter, PTA E-R table blanks & demo bank passed');

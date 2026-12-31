@@ -10758,6 +10758,8 @@ function injectQuestionImagesForWebV83(question,images,excludeText=''){
   const excludedIds=new Set();
   const excludedSrcs=new Set();
   if(imgMod){
+    // 先把题干里与 images 重复的内联 data URI 图改写为 [[SHIROHA_IMAGE:id]]，避免同图双份存储
+    text=imgMod.compactDuplicateInlineImages?imgMod.compactDuplicateInlineImages(text,imgs):text;
     const lookup=imgMod.buildImageLookup(imgs);
     imgMod.extractImageMarkers(text).forEach(hit=>{
       referencedIds.add(String(hit.id||'').toLowerCase());
@@ -10791,7 +10793,9 @@ function injectQuestionImagesForWebV83(question,images,excludeText=''){
     if(exText&&!text.includes(src)&&exText.includes(src))return;
     if(!questionTextContainsDataUriV83(text,src)){
       const alt=(img.sourceName||('题目图片'+(i+1))).replace(/[\]\n\r]/g,'').slice(0,80)||'题目图片';
-      additions.push(`![${alt}](${src})`);
+      // 用位置标记引用图片（渲染时解析为内联图），避免把整段 base64 再复制进题干字段
+      const marker=imgMod&&typeof imgMod.isSafeMarkerId==='function'&&imgMod.isSafeMarkerId(img.id)&&typeof imgMod.formatMarker==='function'?imgMod.formatMarker(img.id):'';
+      additions.push(marker||`![${alt}](${src})`);
     }
   });
   if(additions.length)text=[text,...additions].filter(Boolean).join('\n');

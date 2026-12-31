@@ -199,6 +199,27 @@
     return null;
   }
 
+  const SAFE_MARKER_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+  function isSafeMarkerId(id) {
+    return SAFE_MARKER_ID_RE.test(String(id == null ? '' : id));
+  }
+
+  // 题干里内联的 Markdown data URI 图若在 images 中已有同源条目，改写成 [[SHIROHA_IMAGE:id]]，
+  // 避免同一张图同时以内联 base64 与 images 条目存两份（localStorage 配额翻倍）。
+  function compactDuplicateInlineImages(text, images) {
+    const rawText = String(text || '');
+    if (!rawText || !rawText.includes('data:image/') || !Array.isArray(images) || !images.length) return rawText;
+    const srcToId = new Map();
+    images.forEach((img, idx) => {
+      const entry = normalizeImageEntry(img, idx);
+      if (entry && entry.valid && isSafeMarkerId(entry.id) && !srcToId.has(entry.src)) srcToId.set(entry.src, entry.id);
+    });
+    if (!srcToId.size) return rawText;
+    const re = new RegExp(MARKDOWN_IMAGE_SRC, 'gi');
+    return rawText.replace(re, (full, alt, src) => (srcToId.has(src) ? formatMarker(srcToId.get(src)) : full));
+  }
+
   function renderFigureHtml(img, opts) {
     const options = opts || {};
     const src = String((img && (img.src || img.dataUrl || img.localPath)) || '').trim();
@@ -485,21 +506,34 @@
     return Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, n)) * 100) / 100;
   }
 
-  function collectLightboxItemsForImg(imgEl) {
-    if (!imgEl || !imgEl.closest) return { items: [], index: 0 };
-    const scope = imgEl.closest('#edit-image-list-v391')
+  function resolveLightboxScope(imgEl) {
+    if (!imgEl || !imgEl.closest) return null;
+    return imgEl.closest('#edit-image-list-v391')
+      || imgEl.closest('#p-feedback')
+      || imgEl.closest('.feedback')
+      || imgEl.closest('.choice-review')
       || imgEl.closest('.exam-q')
       || imgEl.closest('#practice-card')
       || imgEl.closest('.question-title')
       || imgEl.closest('.question-media')
       || (typeof document !== 'undefined' ? document : null);
+  }
+
+  function collectLightboxItemsForImg(imgEl) {
+    if (!imgEl || !imgEl.closest) return { items: [], index: 0 };
+    const scope = resolveLightboxScope(imgEl);
     const items = [];
     const seen = new Set();
     const targetSrc = String(imgEl.getAttribute?.('src') || imgEl.src || '').trim();
+    const insideFeedback = !!(imgEl.closest('#p-feedback') || imgEl.closest('.feedback') || imgEl.closest('.choice-review'));
     if (scope && typeof scope.querySelectorAll === 'function') {
       const imgs = scope.querySelectorAll('img.question-image, .edit-image-row-v391 img');
       imgs.forEach(node => {
-        if (node.closest && node.closest('.choice-media') && node !== imgEl) return;
+        if (node !== imgEl && node.closest) {
+          if (node.closest('.choice-media')) return;
+          // 题干区打开灯箱时，不把作答后才出现的解析配图（#p-feedback/.feedback/.choice-review）算进翻页列表
+          if (!insideFeedback && (node.closest('#p-feedback') || node.closest('.feedback') || node.closest('.choice-review'))) return;
+        }
         const src = String(node.getAttribute?.('src') || node.src || '').trim();
         if (!src || seen.has(src)) return;
         seen.add(src);
@@ -600,6 +634,8 @@
       stageEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
       imgEl.style.transform = '';
       imgEl.classList.toggle('is-natural', !fitMode);
+      // 1:1 原图可能大于视口，托盘必须解除尺寸上限，否则白底仍被钳在视口内、图案溢出白底
+      stageEl.classList.toggle('is-natural', !fitMode);
       stageEl.classList.toggle('is-white-plate', whitePlate);
       stageEl.classList.toggle('is-inverted', inverted);
       zoomEl.textContent = fitMode ? `${Math.round(zoom * 100)}%` : `1:1 · ${Math.round(zoom * 100)}%`;
@@ -1424,6 +1460,8 @@
     IMAGE_MARKER_SRC,
     DATA_URI_RE,
     formatMarker,
+    isSafeMarkerId,
+    compactDuplicateInlineImages,
     hasImageMarker,
     extractImageMarkers,
     collectImageTokenRanges,
@@ -1444,6 +1482,8 @@
     formatBytes,
     measureStorageUsage,
     renderStorageMeterHtml,
+    resolveLightboxScope,
+    collectLightboxItemsForImg,
     openLightbox,
     openPinDock,
     togglePinForContainer,

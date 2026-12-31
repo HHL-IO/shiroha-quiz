@@ -1392,6 +1392,10 @@ dialog.plus-img-lightbox::backdrop {
   transform-origin: center center;
   will-change: transform;
 }
+.plus-lb-stage.is-natural {
+  max-width: none;
+  max-height: none;
+}
 .plus-lb-stage.is-white-plate {
   background: #ffffff;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
