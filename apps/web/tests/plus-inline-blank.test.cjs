@@ -78,10 +78,27 @@ assert.equal(inlineMod.analyzeInlineBlanks(nonBlankQ).eligible, false);
 
 // 6. Blank evaluation & width calculation
 assert.equal(inlineMod.evaluateBlank(['System.out.println', 'println'], '  PRINTLN  '), true);
+assert.equal(inlineMod.evaluateBlank(['A,B'], 'A, B'), true);
+assert.equal(inlineMod.evaluateBlank(['A,B'], 'A，B'), true);
+assert.equal(inlineMod.evaluateBlank(['A,B'], 'A , B'), true);
 assert.equal(inlineMod.evaluateBlank(['60'], '61'), false);
 assert.equal(inlineMod.evaluateBlank(['60'], '   '), false);
 assert.ok(inlineMod.calcInputWidthCh('hello', '填写答案') >= 6);
 assert.ok(inlineMod.calcInputWidthCh('这是一个非常非常非常非常非常非常非常非常非常非常长的答案内容', '') <= 28);
+
+// 6b. Image tokens containing ___ or () must not be miscounted as blank placeholders
+const imgMarkerBlankQ = {
+  id: 'b_img1',
+  type: 'blank',
+  question: '如图：\n[[SHIROHA_IMAGE:img___01]]\n![图1(___)](data:image/png;base64,AAAA)\n请填写：____。',
+  answer: ['主码']
+};
+const imgMarkerRes = inlineMod.analyzeInlineBlanks(imgMarkerBlankQ);
+assert.equal(imgMarkerRes.eligible, true);
+assert.equal(imgMarkerRes.blankCount, 1);
+assert.ok(imgMarkerRes.sentinelText.includes('[[SHIROHA_IMAGE:img___01]]'));
+assert.ok(imgMarkerRes.sentinelText.includes('![图1(___)](data:image/png;base64,AAAA)'));
+assert.ok(imgMarkerRes.sentinelText.includes('__SHIROHA_INLINE_BLANK_0__'));
 
 // 7. VM smoke test through app.js questionHtml
 const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');

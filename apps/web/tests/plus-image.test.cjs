@@ -1,0 +1,196 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const codeMod = require('../plus/plus-code.js');
+const inlineMod = require('../plus/plus-inline-blank.js');
+const imgMod = require('../plus/plus-image.js');
+const typeMod = require('../plus/plus-type-progress.js');
+const uxMod = require('../plus/plus-ux.js');
+const wb = require('../plus/plus-wrongbook.js');
+const anki = require('../plus/plus-anki.js');
+const owMod = require('../plus/plus-overwrite.js');
+
+const PNG_A = 'data:image/png;base64,AAAA';
+const PNG_B = 'data:image/png;base64,BBBB';
+
+// 1. Pure marker & ID helpers
+assert.equal(imgMod.formatMarker('img_0001'), '[[SHIROHA_IMAGE:img_0001]]');
+assert.equal(imgMod.hasImageMarker('见图 [[SHIROHA_IMAGE:img_0001]]'), true);
+assert.equal(imgMod.hasImageMarker('无图文本'), false);
+assert.equal(imgMod.nextImageId([], ''), 'img_0001');
+assert.equal(imgMod.nextImageId([{ id: 'img_0001' }], '[[SHIROHA_IMAGE:img_0003]]'), 'img_0004');
+
+const markers = imgMod.extractImageMarkers('头 [[SHIROHA_IMAGE:img_0001]] 中 [[shiroha_image:img_0002]] 尾');
+assert.equal(markers.length, 2);
+assert.equal(markers[0].id, 'img_0001');
+assert.equal(markers[1].id, 'img_0002');
+
+const ranges = imgMod.collectImageTokenRanges('a [[SHIROHA_IMAGE:img_0001]] b ![x()](data:image/png;base64,AAAA) c [[DOCX_IMAGE_2]]');
+assert.equal(ranges.length, 3);
+
+assert.equal(imgMod.removeImageMarkerById('上文\n[[SHIROHA_IMAGE:img_0001]]\n下文', 'img_0001'), '上文\n下文');
+
+// 2. Lookup (exact ID + ordinal fallback)
+const lookup = imgMod.buildImageLookup([
+  { id: 'custom_pic', dataUrl: PNG_A, sourceName: 'ER图', order: 1 },
+  { id: 'second_pic', dataUrl: PNG_B, sourceName: '表格图', order: 2 }
+]);
+assert.equal(imgMod.resolveImage(lookup, 'custom_pic').src, PNG_A);
+assert.equal(imgMod.resolveImage(lookup, 'CUSTOM_PIC').src, PNG_A);
+assert.equal(imgMod.resolveImage(lookup, 'img_0001').src, PNG_A);
+assert.equal(imgMod.resolveImage(lookup, 'img_0002').src, PNG_B);
+assert.equal(imgMod.resolveImage(lookup, 'img_0099'), null);
+
+// 3. Inline rendering order, option compatibility, missing chip & unreferenced fallback
+const ctx = { images: [{ id: 'img_0001', dataUrl: PNG_A, sourceName: 'ER图', order: 1 }, { id: 'img_0002', dataUrl: PNG_B, sourceName: '附图', order: 2 }] };
+const html = imgMod.renderInlineTextWithImages('前文 [[SHIROHA_IMAGE:img_0001]] 后文 [[SHIROHA_IMAGE:missing_9]]', ctx, s => `<t>${s}</t>`);
+assert.ok(html.indexOf('<t>前文 </t>') < html.indexOf('data-plus-img-id="img_0001"'));
+assert.ok(html.indexOf('data-plus-img-id="img_0001"') < html.indexOf('<t> 后文 </t>'));
+assert.ok(html.includes('plus-img-missing'));
+assert.ok(html.includes('missing_9'));
+const remaining = imgMod.renderRemainingStructuredImages('', ctx.images, ctx);
+assert.ok(!remaining.includes('img_0001'), 'already-rendered inline image must not repeat at bottom');
+assert.ok(remaining.includes('img_0002'), 'unreferenced structured image must still render at bottom');
+
+const optHtml = imgMod.renderFigureHtml({ id: 'opt1', src: PNG_A, alt: '选项图' }, { mode: 'option' });
+assert.equal(optHtml, `<figure class="question-media question-rich-media"><img class="question-image" src="${PNG_A}" alt="选项图" loading="lazy"></figure>`);
+
+// 4. Draft paste image binding
+const draftMap = new Map([
+  ['img_0001', { id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'paste1.png' }],
+  ['img_0002', { id: 'img_0002', dataUrl: PNG_B, localPath: PNG_B, sourceName: 'paste2.png' }]
+]);
+const parsed = [
+  { id: 'q1', question: '请看图\n[[SHIROHA_IMAGE:img_0001]]\n答题', analysis: '参考 [[SHIROHA_IMAGE:img_0002]]' },
+  { id: 'q2', question: '纯文字题', analysis: '' }
+];
+const bound = imgMod.bindDraftImagesToQuestions(parsed, draftMap);
+assert.equal(bound, 2);
+assert.equal(parsed[0].images.length, 2);
+assert.equal(parsed[0].images[0].id, 'img_0001');
+assert.equal(parsed[1].images, undefined);
+
+// 5. Full app.js VM integration tests
+const source = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+const testSource = source.replace(/\ninit\(\);\s*\n\}\)\(\);/, `
+globalThis.api = {
+  questionHtml, normalizeQuestion, serializeQuestionForCrossExportV53,
+  sameAnswerForQuestion, aiSingleTextV613, aiSingleHasImagesV613, explicitBlankCountV58914,
+  renderQuestionContent, rewriteQuestionMarkdownImagesForNativeZipV611, state
+};
+})();`);
+assert.notEqual(source, testSource);
+
+const windowObj = {
+  ShirohaPlus: {
+    code: codeMod,
+    inlineBlank: inlineMod,
+    image: imgMod,
+    typeProgress: typeMod,
+    ux: uxMod,
+    wrongbook: wb,
+    anki,
+    overwrite: owMod
+  }
+};
+const vmCtx = {
+  console, window: windowObj,
+  document: {
+    body: { classList: { contains: () => false } },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    documentElement: { dataset: {}, style: { setProperty() {} } },
+    head: { appendChild() {} },
+    createElement: () => ({ style: {}, classList: { add() {}, toggle() {} }, setAttribute() {}, appendChild() {}, querySelector: () => null }),
+    addEventListener() {}
+  },
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  sessionStorage: { getItem: () => null, setItem() {} },
+  crypto: require('node:crypto').webcrypto, TextDecoder, Blob, URL, btoa,
+  setTimeout: () => 0, clearTimeout() {}, requestAnimationFrame: () => 0
+};
+vm.createContext(vmCtx);
+vm.runInContext(testSource, vmCtx);
+const api = vmCtx.api;
+
+// 5a. Full PTA E-R fill-in-the-blank scenario with inline image + Markdown pipe table blanks
+const ptaQ = {
+  id: 'pta_er_1',
+  type: 'blank',
+  question: [
+    '请分析以下E-R图（班级-运动员-比赛项目）将其转换为相应的关系模式完成逻辑模型设计。',
+    '[[SHIROHA_IMAGE:img_0001]]',
+    '运动员（运动员编号，姓名，性别，年龄，____）',
+    '____（____，____，____，____）',
+    '',
+    '请根据设计的逻辑模型分析关系模式，完善如下表格。',
+    '| 关系模式 | 主码 | 外码 |',
+    '| --- | --- | --- |',
+    '| 运动员 | 运动员编号 | ____ |',
+    '| 参加 | ____ | 运动员编号,项目号 |'
+  ].join('\n'),
+  blankAnswers: [
+    ['班级号'], ['参加'], ['运动员编号'], ['项目号'], ['比赛名次'], ['成绩'],
+    ['班级号'], ['运动员编号,项目号']
+  ],
+  images: [{ id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'er.png', order: 1 }]
+};
+const ptaHtml = api.questionHtml(ptaQ, false, 0, null);
+const introPos = ptaHtml.indexOf('请分析以下E-R图');
+const imgPos = ptaHtml.indexOf('data-plus-img-id="img_0001"');
+const firstInputPos = ptaHtml.indexOf('plus-inline-blank-input');
+assert.ok(introPos >= 0 && imgPos > introPos && firstInputPos > imgPos, 'E-R diagram must stay between intro text and inline blanks');
+assert.equal((ptaHtml.match(/data-plus-img-id="img_0001"/g) || []).length, 1, 'E-R diagram must render exactly once');
+assert.equal((ptaHtml.match(/class="plus-inline-blank-input /g) || []).length, 8, 'All 8 inline blanks (including 2 inside Markdown table) must render');
+assert.ok(ptaHtml.includes('<table class="q-table">'), 'Markdown pipe table must render as .q-table');
+assert.ok(ptaHtml.includes('<td>运动员</td>'), 'Table body cells must render');
+const tableStart = ptaHtml.indexOf('<table class="q-table">');
+assert.ok(ptaHtml.indexOf('plus-inline-blank-input', tableStart) > tableStart, 'Inline blank inputs must render inside table cells');
+
+// 5b. Fenced code block containing pipe chars must NOT become a table
+const fencedPipe = '```java\nint a = x | y;\n| a | b |\n| --- | --- |\n| 1 | 2 |\n```';
+assert.ok(!api.renderQuestionContent(fencedPipe).includes('<table class="q-table">'));
+
+// 5c. Regression test: legacy structured q.images with inline blank (app.js:10390 bug)
+const legacyBlankQ = {
+  id: 'legacy_blank_img',
+  type: 'blank',
+  question: '看图回答：图中数值为 ____ 。',
+  answer: ['42'],
+  images: [{ id: 'legacy1', dataUrl: PNG_B, localPath: PNG_B, sourceName: 'chart.png', order: 1 }]
+};
+const legacyHtml = api.questionHtml(legacyBlankQ, false, 0, null);
+assert.ok(legacyHtml.includes('plus-inline-blank-input'), 'inline blank input must render');
+assert.ok(legacyHtml.includes('<img class="question-image"'), 'legacy structured q.images must NOT be dropped in inline blank mode');
+assert.ok(legacyHtml.includes(PNG_B));
+
+// 5d. Cross-export & round-trip fidelity preserves [[SHIROHA_IMAGE:img_0001]] in place without duplicating markdown image
+const exportedInline = api.serializeQuestionForCrossExportV53({
+  id: 'rt1',
+  type: 'blank',
+  question: `导语\n![ER图](${PNG_A})\n填空：____`,
+  answer: ['A,B']
+});
+assert.ok(exportedInline.question.includes('[[SHIROHA_IMAGE:img_0001]]'));
+assert.ok(!exportedInline.question.includes('data:image/'));
+const restored = api.normalizeQuestion(exportedInline);
+assert.ok(restored.question.includes('[[SHIROHA_IMAGE:img_0001]]'));
+assert.ok(!restored.question.includes('data:image/'), 'restored question must NOT duplicate marker-referenced image as markdown data URI');
+assert.equal(restored.images.length, 1);
+
+// 5e. AI sanitization strips [[SHIROHA_IMAGE:...]]
+assert.equal(api.aiSingleTextV613('看图 [[SHIROHA_IMAGE:img_0001]] 作答'), '看图 [图片未发送] 作答');
+assert.equal(api.aiSingleHasImagesV613({ question: { question: '看图 [[SHIROHA_IMAGE:img_0001]]' } }), true);
+assert.equal(api.explicitBlankCountV58914('[[SHIROHA_IMAGE:img___01]] 答案：____'), 1);
+
+// 5f. Comma-whitespace grading parity between sameAnswerForQuestion and inlineMod.evaluateBlank
+const commaQ = { id: 'c1', type: 'blank', question: '填外码：____', blankAnswers: [['A,B']] };
+assert.equal(api.sameAnswerForQuestion(commaQ, ['A, B'], ['A,B']), true);
+assert.equal(api.sameAnswerForQuestion(commaQ, ['A，B'], ['A,B']), true);
+assert.equal(inlineMod.evaluateBlank(['A,B'], 'A, B'), true);
+assert.equal(inlineMod.evaluateBlank(['A,B'], 'A，B'), true);
+
+console.log('Plus image markers, PTA E-R table blanks, legacy regression, cross-export & AI sanitization tests passed');

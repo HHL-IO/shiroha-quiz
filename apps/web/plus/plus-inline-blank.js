@@ -25,16 +25,25 @@
   }
 
   function normalizeBlankText(value) {
-    return String(value == null ? '' : value)
+    let text = String(value == null ? '' : value);
+    try {
+      text = text.normalize('NFKC');
+    } catch (_) {}
+    text = text.replace(/[，；：（）。！？]/g, char => ({
+      '，': ',',
+      '；': ';',
+      '：': ':',
+      '（': '(',
+      '）': ')',
+      '。': '.',
+      '！': '!',
+      '？': '?'
+    })[char] || char);
+    return text
       .trim()
-      .replace(/[\u3000\s]+/g, ' ')
-      .replace(/[，,]/g, ',')
-      .replace(/[。．]/g, '.')
-      .replace(/[：]/g, ':')
-      .replace(/[；]/g, ';')
-      .replace(/[（]/g, '(')
-      .replace(/[）]/g, ')')
-      .toLowerCase();
+      .replace(/[\u3000\s]+/g, '')
+      .toLowerCase()
+      .replace(/^[.,;:!?，。；：！？、]+|[.,;:!?，。；：！？、]+$/g, '');
   }
 
   function normalizeBlankGroups(q) {
@@ -81,6 +90,28 @@
     return ranges;
   }
 
+  function collectImageRanges(text) {
+    const imgMod = (typeof window !== 'undefined' && window.ShirohaPlus && window.ShirohaPlus.image)
+      || (typeof globalThis !== 'undefined' && globalThis.ShirohaPlus && globalThis.ShirohaPlus.image)
+      || null;
+    if (imgMod && typeof imgMod.collectImageTokenRanges === 'function') {
+      return imgMod.collectImageTokenRanges(text);
+    }
+    const ranges = [];
+    const patterns = [
+      /\[\[\s*SHIROHA_IMAGE\s*:\s*[A-Za-z0-9_-]{1,64}\s*\]\]/gi,
+      /!\[[^\]]{0,120}\]\(data:image\/(?:png|jpeg|jpg|gif|webp|bmp);base64,[^)]+\)/gi,
+      /\[\[DOCX_IMAGE_\d+\]\]/gi
+    ];
+    for (const re of patterns) {
+      let m;
+      while ((m = re.exec(text))) {
+        ranges.push([m.index, m.index + m[0].length]);
+      }
+    }
+    return ranges;
+  }
+
   function inRanges(start, end, ranges) {
     for (let i = 0; i < ranges.length; i++) {
       const r = ranges[i];
@@ -106,12 +137,17 @@
     }
 
     const formulaRanges = collectFormulaRanges(raw);
+    const imageRanges = collectImageRanges(raw);
     const placeholderRe = /_{3,}|（\s*）|\(\s*\)/g;
     const matches = [];
     let m;
     while ((m = placeholderRe.exec(raw))) {
       const start = m.index;
       const end = start + m[0].length;
+      // Ignore placeholders inside image markers / inline image alt or data URIs
+      if (inRanges(start, end, imageRanges)) {
+        continue;
+      }
       // Do not treat code calls like main(), foo(), arr[0]() as fill-in blanks
       if (m[0][0] === '(' && isFunctionCallParen(raw, start)) {
         continue;
