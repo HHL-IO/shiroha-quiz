@@ -1031,3 +1031,140 @@ body.practice-focus #practice-card .question-title {
     margin-left: 0;
   }
 }
+
+/* =====================================================================
+   Phase 3 Web UX Upgrades: Exam Scratch Drawer, AI Quick Prompts & Stat Links
+   ===================================================================== */
+/* Exam floating scratchpad drawer */
+.plus-exam-scratchpad-drawer {
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 950;
+  width: min(820px, calc(100vw - 24px));
+  max-width: 100%;
+  box-sizing: border-box;
+  border-radius: 16px;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.28);
+  animation: plusDrawerSlideUp 0.18s ease-out;
+}
+.plus-exam-scratchpad-drawer .plus-scratch-panel {
+  border-radius: 16px;
+  box-shadow: none;
+}
+#exam-scratchpad-plus.is-active {
+  background: var(--plus-rev-bg);
+  border-color: var(--study-color, #2563eb);
+  color: var(--study-color, #2563eb);
+}
+@keyframes plusDrawerSlideUp {
+  from { opacity: 0; transform: translate(-50%, 14px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* AI follow-up quick prompt chips */
+.plus-ai-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.plus-ai-prompt-chip {
+  appearance: none;
+  border: 1px solid var(--plus-code-border);
+  background: var(--plus-surface-soft);
+  color: var(--plus-code-fg);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.plus-ai-prompt-chip:hover:not(:disabled) {
+  border-color: var(--study-color, #2563eb);
+  background: var(--plus-rev-bg);
+  color: var(--study-color, #2563eb);
+}
+
+/* Dashboard clickable stat cards */
+.plus-stat-link {
+  cursor: pointer;
+  border-radius: 12px;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.plus-stat-link:hover {
+  transform: translateY(-2px);
+  border-color: var(--study-color, #2563eb);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.12);
+}
+.plus-stat-link:focus-visible {
+  outline: 2px solid var(--study-color, #2563eb);
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .plus-exam-scratchpad-drawer {
+    bottom: 8px;
+    width: calc(100vw - 12px);
+  }
+}
+
+/* Exam focus responsive overflow & dark-mode answer card polish */
+body.exam-focus #exam.view {
+  max-width: 100%;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+body.exam-focus #exam-card {
+  width: min(980px, 100%) !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+body.exam-focus .exam-focus-head {
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+body.exam-focus .exam-head-actions {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  max-width: 100%;
+}
+@media (max-width: 1439px) {
+  body.exam-focus #exam #exam-card > .exam-side-v31 {
+    position: static !important;
+    width: 100% !important;
+    max-height: none !important;
+    margin-top: 14px !important;
+  }
+}
+:root[data-study-mode="dark"] body.exam-focus #exam.view {
+  background: transparent !important;
+}
+:root[data-study-mode="dark"] body.exam-focus #exam-card > .exam-side-v31 .exam-answer-card-v30,
+:root[data-study-mode="dark"] .exam-answer-card-v30 {
+  background: var(--plus-surface) !important;
+  border-color: var(--plus-code-border) !important;
+  color: var(--plus-code-fg) !important;
+}
+:root[data-study-mode="dark"] .exam-answer-mini-stats-v30,
+:root[data-study-mode="dark"] .exam-answer-card-v30 .rail-hide-btn-v34 {
+  background: var(--plus-surface-soft) !important;
+  border-color: var(--plus-code-border) !important;
+  color: var(--plus-code-fg) !important;
+}
+:root[data-study-mode="dark"] .exam-answer-card-v30 b,
+:root[data-study-mode="dark"] .exam-answer-card-v30 span {
+  color: var(--plus-code-fg) !important;
+}
+:root[data-study-mode="dark"] .exam-nav-grid-v30 button:not(.answered) {
+  background: var(--plus-surface-soft) !important;
+  border-color: var(--plus-code-border) !important;
+  color: var(--plus-code-fg) !important;
+}

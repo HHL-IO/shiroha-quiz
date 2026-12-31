@@ -381,6 +381,61 @@
     return { redraw, syncCanvasSize, store };
   }
 
+  let examDrawerCloseCb = null;
+
+  function isExamDrawerOpen() {
+    if (typeof document === 'undefined') return false;
+    return !!document.getElementById('plus-exam-scratchpad-drawer');
+  }
+
+  function closeExamDrawer() {
+    if (typeof document === 'undefined') return false;
+    const el = document.getElementById('plus-exam-scratchpad-drawer');
+    if (!el) return false;
+    el.remove();
+    const cb = examDrawerCloseCb;
+    examDrawerCloseCb = null;
+    if (typeof cb === 'function') cb();
+    return true;
+  }
+
+  function openExamDrawer(examKey, options) {
+    if (typeof document === 'undefined') return null;
+    const opts = options || {};
+    closeExamDrawer();
+    const drawer = document.createElement('div');
+    drawer.id = 'plus-exam-scratchpad-drawer';
+    drawer.className = 'plus-exam-scratchpad-drawer';
+    drawer.setAttribute('role', 'region');
+    drawer.setAttribute('aria-label', '考试演算草稿抽屉');
+    const host = document.createElement('div');
+    host.className = 'plus-exam-scratchpad-inner';
+    drawer.appendChild(host);
+    document.body.appendChild(drawer);
+    examDrawerCloseCb = typeof opts.onClose === 'function' ? opts.onClose : null;
+    const prevOpen = session.open;
+    session.open = true;
+    const handle = mount(host, `exam:${examKey || 'current'}`, {
+      darkMode: !!opts.darkMode,
+      store: opts.store || defaultStore,
+      onClose: () => {
+        session.open = prevOpen;
+        closeExamDrawer();
+      }
+    });
+    session.open = prevOpen;
+    return handle;
+  }
+
+  function toggleExamDrawer(examKey, options) {
+    if (isExamDrawerOpen()) {
+      closeExamDrawer();
+      return false;
+    }
+    openExamDrawer(examKey, options);
+    return true;
+  }
+
   return {
     HEIGHT_PRESETS,
     MIN_HEIGHT,
@@ -395,6 +450,10 @@
     isOpen,
     setOpen,
     toggleOpen,
-    mount
+    mount,
+    isExamDrawerOpen,
+    openExamDrawer,
+    closeExamDrawer,
+    toggleExamDrawer
   };
 });

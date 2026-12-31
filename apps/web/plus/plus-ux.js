@@ -111,12 +111,75 @@
     return true;
   }
 
+  const AI_QUICK_PROMPTS = [
+    '讲清解题思路',
+    '对比干扰项为什么错',
+    '总结记忆口诀',
+    '列出本题易错点',
+    '举一反三出一道同类题'
+  ];
+
+  function escHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderAiQuickPromptsHtml() {
+    const chips = AI_QUICK_PROMPTS.map(prompt =>
+      `<button type="button" class="plus-ai-prompt-chip" data-plus-ai-prompt="${escHtml(prompt)}" title="点击直接发送（Shift+点击仅填入）">${escHtml(prompt)}</button>`
+    ).join('');
+    return `<div class="plus-ai-quick-prompts" aria-label="追问快捷语">${chips}</div>`;
+  }
+
+  const DASHBOARD_STAT_ROUTES = [
+    { id: 'stat-total', view: 'practice', title: '前往刷题练习' },
+    { id: 'stat-wrong', view: 'wrongbook', title: '前往错题本' },
+    { id: 'stat-records', view: 'records', title: '前往练习与考试记录' },
+    { id: 'stat-review-due', view: 'wrongbook', title: '前往错题本查看到期错题' },
+    { id: 'stat-today-count', view: 'insights', title: '前往学习分析' },
+    { id: 'stat-today-rate', view: 'insights', title: '前往学习分析' },
+    { id: 'stat-total-practice', view: 'insights', title: '前往学习分析' }
+  ];
+
+  function bindDashboardStatLinks(navigateFn) {
+    if (typeof document === 'undefined' || typeof navigateFn !== 'function') return 0;
+    let count = 0;
+    DASHBOARD_STAT_ROUTES.forEach(({ id, view, title }) => {
+      const valueEl = document.getElementById(id);
+      const card = valueEl && valueEl.parentElement;
+      if (!card || card.dataset.plusStatBound === '1') return;
+      card.dataset.plusStatBound = '1';
+      card.classList.add('plus-stat-link');
+      card.setAttribute('role', 'button');
+      card.setAttribute('tabindex', '0');
+      card.setAttribute('title', title);
+      card.setAttribute('aria-label', title);
+      card.addEventListener('click', () => navigateFn(view));
+      card.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          navigateFn(view);
+        }
+      });
+      count++;
+    });
+    return count;
+  }
+
   return {
     SPLASH_SEEN_KEY,
+    AI_QUICK_PROMPTS,
+    DASHBOARD_STAT_ROUTES,
     shouldSkipSplash,
     undoPracticeQuestion,
     buildShortcutHelpHtml,
     closeShortcutHelp,
-    toggleShortcutHelp
+    toggleShortcutHelp,
+    renderAiQuickPromptsHtml,
+    bindDashboardStatLinks
   };
 });

@@ -86,5 +86,17 @@ const helpHtml = ux.buildShortcutHelpHtml();
 assert.ok(helpHtml.includes('plus-hotkey-popover'));
 assert.ok(helpHtml.includes('回退重选'));
 assert.ok(helpHtml.includes('背题闪卡'));
+assert.ok(helpHtml.includes('演算草稿纸'));
+
+// AI quick prompts rendering
+assert.ok(Array.isArray(ux.AI_QUICK_PROMPTS) && ux.AI_QUICK_PROMPTS.length >= 4);
+const promptsHtml = ux.renderAiQuickPromptsHtml();
+assert.ok(promptsHtml.includes('plus-ai-quick-prompts'));
+assert.ok(promptsHtml.includes('data-plus-ai-prompt="讲清解题思路"'));
+
+// Dashboard stat routes integrity
+assert.ok(Array.isArray(ux.DASHBOARD_STAT_ROUTES) && ux.DASHBOARD_STAT_ROUTES.some(r => r.id === 'stat-wrong' && r.view === 'wrongbook'));
+assert.ok(ux.DASHBOARD_STAT_ROUTES.some(r => r.id === 'stat-today-count' && r.view === 'insights'));
+assert.equal(ux.bindDashboardStatLinks(() => {}), 0); // safe no-op without DOM
 
 console.log('Plus type progress, switcher & UX unit tests passed');

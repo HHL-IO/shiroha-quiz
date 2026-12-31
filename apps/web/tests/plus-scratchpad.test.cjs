@@ -43,4 +43,11 @@ assert.ok(html.includes('style="height:300px"'));
 assert.ok(html.includes('plus-scratch-canvas'));
 assert.ok(html.includes('plus-scratch-resize'));
 
+// 5. Exam drawer exports exist & safely no-op without DOM
+assert.equal(typeof sc.openExamDrawer, 'function');
+assert.equal(typeof sc.closeExamDrawer, 'function');
+assert.equal(typeof sc.toggleExamDrawer, 'function');
+assert.equal(sc.isExamDrawerOpen(), false);
+assert.equal(sc.closeExamDrawer(), false);
+
 console.log('Plus dot-grid scratchpad unit tests passed');

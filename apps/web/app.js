@@ -10930,7 +10930,7 @@ function initWebSplashV3(){
   stage.addEventListener('animationend',onEnded);
   skip?.addEventListener('click',finish,{once:true});
 }
-function init(){initWebSplashV3();upgradeState();ensureAiImportStateV99();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindStudy();bindEvents();bindMultiBlankEditorV58914();bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();refreshBankFilters();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);/* SHIROHA-PLUS-HOOK: init LAN sync */plusMod('lanSync')?.init({getState:()=>state,saveSilent,renderAll,toast,buildZipBytes:async()=>new Uint8Array(await buildNativeCompatibleBackupZipV611().blob.arrayBuffer()),readZipJson:async bytes=>{const f={name:'sync.zip',arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};const loaded=await readBackupFileV24(f);const data=JSON.parse(loaded.text);applyBackupAssetsV24(data,loaded.assets||{});return data}});}
+function init(){initWebSplashV3();upgradeState();ensureAiImportStateV99();ensureDefaultBank();ensureBankGroupUiV58();bindNav();bindStudy();bindEvents();bindMultiBlankEditorV58914();bindV25ToV28Events();ensureV25ToV28Panels();setupSidebarCollapse();refreshBankFilters();renderAll();setupEnhancedDataToolsV23();updateShellLayoutByView();/* SHIROHA-PLUS-HOOK: clickable dashboard stat links */plusMod('ux')?.bindDashboardStatLinks(view=>switchViewV45(view));syncHomeVersionPromptV586();setTimeout(syncHomeVersionPromptV586,80);setTimeout(syncHomeVersionPromptV586,300);/* SHIROHA-PLUS-HOOK: init LAN sync */plusMod('lanSync')?.init({getState:()=>state,saveSilent,renderAll,toast,buildZipBytes:async()=>new Uint8Array(await buildNativeCompatibleBackupZipV611().blob.arrayBuffer()),readZipJson:async bytes=>{const f={name:'sync.zip',arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)};const loaded=await readBackupFileV24(f);const data=JSON.parse(loaded.text);applyBackupAssetsV24(data,loaded.assets||{});return data}});}
 function defaultBank(){
   const qb=window.questionBank||{meta:{title:'内置题库（按需加载）'},questions:[]};
   const qs=Array.isArray(qb.questions)?qb.questions:[];
@@ -11646,7 +11646,7 @@ function renderPracticeAiPanelV613(){
   if(session.error)blocks.push(`<p class="notice warn practice-ai-message-v613">${esc(session.error)}</p>`);
   if(session.notice)blocks.push(`<p class="notice ok practice-ai-message-v613">${esc(session.notice)}</p>`);
   if(session.messages.length)blocks.push(`<div class="practice-ai-chat-v613"><b>追问记录</b>${session.messages.map(message=>`<div class="practice-ai-msg-v613 is-${message.role}"><span>${message.role==='user'?'你':'AI'}</span><div>${message.role==='user'?esc(message.content):studyMarkdown(message.content)}</div></div>`).join('')}</div>`);
-  if(session.followUpOpen&&result)blocks.push(`<div class="practice-ai-follow-v613"><textarea id="practice-ai-follow-input-v613" rows="2" placeholder="例如：为什么 C 选项不对？" ${busy?'disabled':''}>${esc(session.draft||'')}</textarea><button class="primary mini-btn" type="button" data-ai-single-send-v613="1" ${busy?'disabled':''}>发送追问</button></div>`);
+  if(session.followUpOpen&&result)blocks.push(`<div class="practice-ai-follow-v613">${plusMod('ux')?.renderAiQuickPromptsHtml()||''}<textarea id="practice-ai-follow-input-v613" rows="2" placeholder="例如：为什么 C 选项不对？" ${busy?'disabled':''}>${esc(session.draft||'')}</textarea><button class="primary mini-btn" type="button" data-ai-single-send-v613="1" ${busy?'disabled':''}>发送追问</button></div>`);
   box.innerHTML=blocks.join('');
   answerTools(box,item,'.practice-ai-text-v613',[result?.analysis]);
   answerTools(box,item,'.practice-ai-msg-v613.is-assistant',session.messages.filter(m=>m.role==='assistant').map(m=>m.content));
@@ -11666,6 +11666,18 @@ function bindPracticeAiPanelV613(){
     input.oninput=()=>{aiSingleSessionV613(practiceItemKeyV8916(currentPracticeItemV8916())).draft=input.value};
     input.onkeydown=event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();runAiSingleFollowUpV613()}};
   }
+  /* SHIROHA-PLUS-HOOK: bind AI follow-up quick prompt chips */
+  $$('#p-ai-v613 [data-plus-ai-prompt]').forEach(btn=>{
+    btn.onclick=event=>{
+      const prompt=btn.dataset.plusAiPrompt||'';
+      const item=currentPracticeItemV8916();if(!item||!prompt)return;
+      const session=aiSingleSessionV613(practiceItemKeyV8916(item));
+      session.draft=prompt;
+      const ta=$('#practice-ai-follow-input-v613');if(ta)ta.value=prompt;
+      if(!event.shiftKey&&!session.loading)runAiSingleFollowUpV613();
+      else if(ta)ta.focus();
+    };
+  });
 }
 async function runAiSingleAnalysisV613(){
   const item=currentPracticeItemV8916();if(!aiSingleAllowedV613(item))return;
@@ -12556,6 +12568,7 @@ function setupSidebarCollapse(){
   refreshSidebarToggleV47();
 }
 function exitExamFocus(){
+  plusMod('scratchpad')?.closeExamDrawer();
   focusStudy(null,null);
   exam?.observer?.disconnect();
   document.body.classList.remove('exam-focus','exam-rail-collapsed-v34');
@@ -12611,13 +12624,27 @@ function updateTimer(){
 }
 function renderExamPaper(){
   const timerText=exam.deadline?($('#exam-timer')?.textContent||'计时中'):'不限时';
-  let html=`<main class="exam-focus-main-v31"><div class="exam-focus-head"><div><b>${esc(exam.name||'模拟考试')}</b><span id="exam-focus-timer">${esc(timerText)}</span>${exam.scopeName?`<span class="pill">范围：${esc(exam.scopeName)}</span>`:''}</div><div class="exam-head-actions"><button class="ghost mini-btn focus-mini-btn" id="exam-exit-focus" type="button">退出考试</button><button class="danger focus-mini-btn" id="exam-submit-focus" type="button">交卷评分</button></div></div><div class="notice warn">考试中：多选题需完全一致才得分；填空/简答按参考答案规范化匹配评分，简答题建议交卷后人工核对。</div>`;
+  const scMod=state.settings.appearance?.ink!==false?plusMod('scratchpad'):null;
+  let html=`<main class="exam-focus-main-v31"><div class="exam-focus-head"><div><b>${esc(exam.name||'模拟考试')}</b><span id="exam-focus-timer">${esc(timerText)}</span>${exam.scopeName?`<span class="pill">范围：${esc(exam.scopeName)}</span>`:''}</div><div class="exam-head-actions">${scMod?'<button class="ghost mini-btn focus-mini-btn" id="exam-scratchpad-plus" type="button" title="演算草稿纸">草稿纸</button>':''}<button class="ghost mini-btn focus-mini-btn" id="exam-exit-focus" type="button">退出考试</button><button class="danger focus-mini-btn" id="exam-submit-focus" type="button">交卷评分</button></div></div><div class="notice warn">考试中：多选题需完全一致才得分；填空/简答按参考答案规范化匹配评分，简答题建议交卷后人工核对。</div>`;
   exam.items.forEach((item,i)=>{const key=examItemKeyV113(item);html+=`<div class="exam-q" data-qid="${esc(key)}" id="exam-q-${i+1}">${questionHtml(examRenderQuestionV113(item),true,i+1,sessionOptionOrder(exam,item))}</div>`});
   html+=`<div class="exam-focus-actions"><button class="danger" id="exam-submit-focus-bottom" type="button">交卷评分</button></div></main><aside class="exam-side-v31">${renderExamAnswerCardV30()}</aside>`;
   $('#exam-card').innerHTML=html;
   trackPaper(exam);
   $('#exam-submit-focus').onclick=()=>submitExam(false);
   $('#exam-submit-focus-bottom').onclick=()=>submitExam(false);
+  /* SHIROHA-PLUS-HOOK: exam floating dot-grid scratchpad drawer */
+  if(scMod){
+    const exBtn=$('#exam-scratchpad-plus');
+    if(exBtn)exBtn.onclick=()=>{
+      const darkMode=document.documentElement.dataset.studyMode==='dark';
+      const opened=scMod.toggleExamDrawer(String(exam.start||'current'),{
+        darkMode,
+        onClose:()=>{exBtn.classList.remove('is-active');exBtn.setAttribute('aria-pressed','false')}
+      });
+      exBtn.classList.toggle('is-active',opened);
+      exBtn.setAttribute('aria-pressed',opened?'true':'false');
+    };
+  }
   $('#exam-exit-focus').onclick=()=>{if(confirm('退出本次考试？当前作答不会评分保存。')){clearInterval(exam.timer);exam={items:[],answers:{},start:0,timer:null,deadline:0,submitted:false};$('#exam-card').innerHTML='<div class="empty">考试已退出，可重新配置后开始。</div>';$('#submit-exam-btn').disabled=true;$('#exam-timer').textContent='未开始';exitExamFocus();}};
   bindExamAnswerCardV30();
   bindFocusRailToggleV34();
@@ -12819,6 +12846,7 @@ function mountExamGrades(root,rec){
 }
 function submitExam(auto){
   if(exam.submitted)return;
+  plusMod('scratchpad')?.closeExamDrawer();
   focusStudy(null,null);
   exam.observer?.disconnect();
   collectExamTextAnswers();exam.submitted=true;clearInterval(exam.timer);let got=0,total=0,correct=0;const details=[];const byType={};
