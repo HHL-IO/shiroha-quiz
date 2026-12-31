@@ -6,11 +6,14 @@
 
 # Shiroha Quiz+
 
-**为安卓平板与手机深度打磨的 AI 增强刷题工具**
+**为安卓平板、手机与桌面浏览器深度打磨的 AI 增强刷题工具（Android 原生 + Web Plus 双端）**
 
-*支持自定义题库导入 · AI 整理/诊断/选题/举一反三 · Anki 闪卡背题 · 局域网无服务器双向同步*
+*支持自定义题库导入 · AI 整理/诊断/选题/举一反三 · 原位填空与图文表格适配 · 点阵演算草稿纸 · Anki 闪卡背题 · 局域网双端同步*
 
 <p>
+  <a href="https://hhl-io.github.io/shiroha-quiz/">
+    <img src="https://img.shields.io/badge/Web%20Online-GitHub%20Pages-0EA5E9?style=flat-square&logo=githubpages&logoColor=white" alt="Web Online">
+  </a>
   <a href="https://github.com/HHL-IO/shiroha-quiz/releases/latest">
     <img src="https://img.shields.io/badge/Release-v0.9.31--plus-3D6096?style=flat-square&logo=android&logoColor=white" alt="Release">
   </a>
@@ -28,7 +31,7 @@
   <a href="#-核心增强功能">✨ 核心增强</a> ·
   <a href="#-与原版核心对比">🆚 与原版对比</a> ·
   <a href="#-ai-学习闭环与局域网同步">🔄 同步与流程</a> ·
-  <a href="#-下载安装与原版迁移">📦 安装与迁移</a> ·
+  <a href="#-下载安装与原版迁移">📦 在线体验与安装</a> ·
   <a href="#-本地开发与构建">🛠️ 本地构建</a> ·
   <a href="#-开源协议与致谢">📄 协议与致谢</a>
 </p>
@@ -38,17 +41,18 @@
 ---
 
 > [!IMPORTANT]
-> **当前发布版本：`v0.9.31-plus`**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 独立维护）
+> **当前发布版本：Android `v0.9.31-plus` / Web Plus 在线版**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 与 Web `v0.8.24-alpha` 独立维护）
 >
-> - 前往 **[GitHub Releases 下载最新签名正式版 APK](https://github.com/HHL-IO/shiroha-quiz/releases/latest)**（固定个人签名，后续版本可无痛覆盖更新）。
+> - **Web Plus 在线版（免安装）**：直接访问 **[https://hhl-io.github.io/shiroha-quiz/](https://hhl-io.github.io/shiroha-quiz/)**（由 `dev/shiroha-plus` 分支经 GitHub Pages 自动发布；内置「图文适配测试题库」与「代码与闪卡测试题库」，可一键加载体验）。
+> - **Android 正式版 APK**：前往 **[GitHub Releases 下载最新签名正式版 APK](https://github.com/HHL-IO/shiroha-quiz/releases/latest)**（固定个人签名，后续版本可无痛覆盖更新）。
 > - 使用独立包名 `com.reqir.shirohaquiz.plus`，可与原版 **Shiroha Quiz** 双开共存，且 **完整兼容原版备份 JSON/ZIP 格式**。
-> - **分支说明**：Releases 最新正式包为 `v0.9.31-plus`；文中标注的代码排版、解析原位着色、题库覆盖更新、错题最早错排序等能力均已随本版打包发布，`dev/shiroha-plus` 分支继续作为下一版开发线。
+> - **分支说明**：Android 正式签名 APK 最新 Release 为 `v0.9.31-plus`；`dev/shiroha-plus` 分支已持续合入下一版原生增强（PTA 分题型进度、填空原位输入、全域双模批注与点阵草稿纸、筛选视觉重构）以及完整的 Web Plus 扩展层与图文表格适配能力。
 
 <img src="assets/shiroha_quiz_ui_assets_v2_cutout/illus_home_welcome.webp" width="150" align="right" alt="Shiroha Quiz+ Mascot" />
 
-**Shiroha Quiz+** 是在原版优秀开源架构之上，面向 **8.8 寸安卓平板（竖屏 / 横屏）与普通安卓手机** 的真实触控刷题场景独立维护的增强分支。
+**Shiroha Quiz+** 是在原版优秀开源架构之上，面向 **8.8 寸安卓平板（竖屏 / 横屏）、普通安卓手机与桌面浏览器** 的真实刷题场景独立维护的双端增强分支。
 
-它完整保留了原版的多格式题库导入（Word / Excel / TXT / JSON / 图片题）、模拟考试、章节管理、学习笔记、斩题与离线 KaTeX 公式排版能力，同时打通了 **「整理 → 诊断 → 选题 → 刷题 → 变式巩固 → 多端同步」** 的个人刷题闭环。
+它完整保留了原版的多格式题库导入（Word / Excel / TXT / JSON / 图片题）、模拟考试、章节管理、学习笔记、斩题与离线 KaTeX / MathJax 公式排版能力，同时打通了 **「整理 → 诊断 → 选题 → 刷题 → 变式巩固 → 多端同步」** 的个人刷题闭环。
 
 <br clear="right">
 
@@ -90,27 +94,47 @@
 - **手机端布局优化**：修复小屏选项排版与字体缩放，阅读与点击更舒适。
 - **导航细节打磨**：底部导航顺序优化为 **首页 → 练习 → 分析 → 导入 → 设置**，五个导航图标带独立定制点击微动画。
 
+### ✏️ 原位填空、分题型进度与点阵草稿纸（双端）
+
+- **PTA 风格分题型进度概览与顶栏一键切换**：题库内按单选 / 多选 / 判断 / 填空等分题型展示已练进度，练习顶部支持一键切换题型继续作答。
+- **填空题题干与代码块原位内联输入**：将 `____` / 空括号直接渲染为行内输入框（支持题干、代码块与 Markdown 管道表格内填空），回车顺延切空、逐空判分着色，并自动归一化空格与中英文逗号（如 `A, B` / `A，B` / `A,B` 均可判对）。
+- **点阵演算草稿纸与全域双模手写批注**：Android 端重构手写批注工具栏、全域双模书写引擎与可调高度点阵草稿纸；Web 端支持沉浸练习点阵草稿纸、模拟考试悬浮草稿抽屉与移动端/暗色模式响应式适配。
+- **筛选面板视觉重构与快捷体验**：Android 练习选择页与错题本筛选栏全面重构（语义图标、等宽栅格、题库列表折叠）；Web 端支持首页指标卡片直达、错题本主题库卡片、AI 追问快捷语、回退重选与 `?` 快捷键速查。
+
+### 🖼️ Web 端通用图文与表格全链路适配
+
+- **原位插图与解析配图隔离**：支持标准 `[[SHIROHA_IMAGE:img_0001]]` 占位符按正文原位混排图片，兼容旧版题尾结构化图；解析专属图与题干严格隔离（答题前不泄露，交卷/看答案后展示）。
+- **高清灯箱与暗色护眼**：支持 50%–500% 缩放、拖拽平移、`1:1`、多图左右切换与 `Esc` 关闭；透明黑线图在暗色模式下自动垫白底托盘，灯箱内置一键「反色」。
+- **三态对照看图**：支持 **顶部吸顶 / 宽屏左图右题分栏（≥1120px）/ 可拖拽浮窗** 三种模式，长题看图无需反复滚屏。
+- **高效录入与存储治理**：支持导入页与编辑弹窗题干/解析 `Ctrl+V` 直接粘贴截图、通用网页富文本 HTML 粘贴（自动转换 `<table>` 为 Markdown 表格、`<input>` 为 `____`、`<img>` 为占位符与待补图槽位）、编辑弹窗实时效果预览、图片自适应二次压缩与「设置 / 导出」本地存储占用进度条。
+- **内置测试题库一键加载**：在「管理题库」底部与「导入题库」内置一键加载入口（图文与表格适配测试题库 / 代码与闪卡测试题库），零门槛体验全套能力。
+
 ### 🔄 局域网无服务器双向同步
 
 - **零服务器依赖**：同一 Wi-Fi 下通过 mDNS 自动发现设备，首次手动配对后，同网段内可自动完成双向增量同步。
+- **Android + Web Plus 互传**：Web Plus 版与 Android Plus 版已打通同网段无服务器双向同步（桌面端可配合内置轻量桥接脚本 `apps/web/plus/LanSyncBridge.cs` 与手机/平板互传，共享 `syncTombstones` 删除墓碑机制）。
 - **删除墓碑机制（`syncTombstones`）**：在另一台设备删题、删库、移出错题、取消收藏或斩题后，同步时不再被旧数据复活。
 
 ---
 
 ## 🆚 与原版核心对比
 
-| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.31-plus`) |
+| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.31-plus` / `dev/shiroha-plus`) |
 | :--- | :--- | :--- |
+| **Web 在线版 & Plus 扩展** | 仅基础桌面 Web 版 | **GitHub Pages 在线即用**，独立 `apps/web/plus/` 扩展层对齐原生核心增强 |
 | **题库整理 & AI 排序** | 支持批量补解析 / 导入重构 | 新增知识点标签、难度归纳、查重与智能重排 |
 | **薄弱点诊断** | 基础学习分析统计 | 新增 AI 薄弱点诊断报告，按题库独立存储与切换 |
 | **AI 选题与变式题** | 常规随机 / 顺序抽题 | 新增 AI 临时选题（可联动诊断报告）与 AI 举一反三 |
 | **问 AI 交互** | 内联追问 + 概念问答弹窗 | 统一底部「问 AI」+ 快捷语 + 单题记忆 + 旋转保留草稿 |
-| **错题本组织** | 默认全部混合，下拉切库 | 默认依附主题库展示，题库页直达本库错题 + 随机乱序 |
+| **错题本组织** | 默认全部混合，下拉切库 | 默认依附主题库展示，题库页直达本库错题 + 随机乱序 / 最早错排序 |
 | **背题模式** | 直接展示答案与解析 | 新增 Anki 风格闪卡遮罩与三档记忆自评 |
+| **填空与分题型练习** | 题干与作答输入框分离 | **双端**原位内联填空（Web 支持表格内填空与逗号空白归一化）+ PTA 分题型进度与顶栏一键切题型 |
+| **图文与表格适配（Web）** | 图片固定集中展示 | `[[SHIROHA_IMAGE:...]]` 原位混排、解析配图隔离、50%–500% 灯箱与反色托盘、吸顶/分栏/浮窗对照、HTML/截图粘贴、存储监控 |
+| **草稿纸与批注** | 基础手写批注 | **双端**点阵演算草稿纸（Android 全域双模手写批注重构 / Web 练习与考试悬浮草稿抽屉） |
 | **平板横屏 & 手机** | 官方横屏双栏布局 | 解析优先右栏 + 底部单行切题提交栏 + 5 项居中侧栏；竖屏居中/贴顶自适应 |
 | **题库纠错更新** | 重新导入容易追加重复或丢失错题 | **更新题库模式**：覆盖题目内容同时继承错题/收藏/笔记/已练并支持一键撤销 |
 | **代码题库阅读** | 代码与普通文本同样比例字体混排 | 自动代码块分块、IDEA 配色高亮、解析原位着色、横滑按需出现、折叠条整行可点与五档字号实时预览滑块 |
-| **多端无服务器同步** | 仅支持 WebDAV / 手动导入导出 | 新增局域网 mDNS 自动同步 + 删除墓碑双向合并 |
+| **多端无服务器同步** | 仅支持 WebDAV / 手动导入导出 | 新增局域网 mDNS 自动同步（兼容 Android ↔ Web Plus）+ 删除墓碑双向合并 |
 | **包名与共存** | `com.reqir.shirohaquiz` | `com.reqir.shirohaquiz.plus`（支持双开共存） |
 
 ---
@@ -125,14 +149,19 @@ flowchart LR
     D --> E["AI 薄弱点诊断 (按库独立报告)"]
     E --> F["AI 临时选题 / 举一反三"]
     F --> C
-    C <-->|"同 Wi-Fi 增量合并 + 删除墓碑"| G["第二台设备 (手机 / 平板)"]
+    C <-->|"同 Wi-Fi 增量合并 + 删除墓碑"| G["第二台设备 (手机 / 平板 / Web Plus)"]
 ```
 
 ---
 
 ## 📦 下载安装与原版迁移
 
-### 1. 下载安装
+### 0. 在线体验 Web Plus（免安装）
+
+- 直接在浏览器打开 **[https://hhl-io.github.io/shiroha-quiz/](https://hhl-io.github.io/shiroha-quiz/)**（由 `dev/shiroha-plus` 分支经 GitHub Pages 自动发布，更新后可按 `Ctrl+Shift+R` 强制刷新缓存）。
+- 在 **「管理题库」** 底部或 **「导入题库」** 右上角可一键加载 **「图文与表格适配测试题库」** 或 **「代码与闪卡测试题库」**，立即体验全部新功能。
+
+### 1. 下载安装（Android）
 
 - 前往 **[Releases](https://github.com/HHL-IO/shiroha-quiz/releases/latest)** 下载 `Shiroha-Quiz-Plus-v*-native-release.apk`。
 - Android 8.0+ 可直接安装，包名 `com.reqir.shirohaquiz.plus` 与原版互不冲突。
@@ -155,9 +184,11 @@ flowchart LR
 ## 🛠️ 本地开发与构建
 
 <details>
-<summary><strong>展开查看环境要求与 Gradle 构建命令</strong></summary>
+<summary><strong>展开查看环境要求、Android Gradle 与 Web Plus 测试命令</strong></summary>
 
 <br>
+
+#### Android 原生 Plus
 
 - **JDK 17**
 - **Android SDK 34**（`platforms;android-34`、`build-tools;34.0.0`）
@@ -179,7 +210,19 @@ flowchart LR
 - Debug：`apps/android/app/build/outputs/apk/native/debug/app-native-debug.apk`
 - Release：`apps/android/app/build/outputs/shiroha-quiz/Shiroha-Quiz-Plus-v*-native-release.apk`
 
-工程结构说明见 [apps/android/README.md](./apps/android/README.md)。
+#### Web Plus 本地预览与单元测试
+
+扩展源码位于 `apps/web/plus/`，内置测试题库位于 `apps/web/data/plus-demo/`：
+
+```bash
+# 运行 Web 端全部 25 个单元测试套件（Node.js 22+）
+node --test apps/web/tests/*.test.cjs
+
+# 本地静态预览 Web 版
+python3 -m http.server 8765 -d apps/web
+```
+
+工程结构说明见 [apps/android/README.md](./apps/android/README.md) 与 [docs/universal/架构说明.md](./docs/universal/架构说明.md)。
 
 </details>
 
@@ -193,8 +236,10 @@ flowchart LR
   - Bug 修复 PR：[#171 修复 `AiHeaders` 正则右花括号导致的 Android 端崩溃](https://github.com/reiqr/shiroha-quiz/pull/171)
   - 功能建议 Issue：[#169 错题本随机乱序](https://github.com/reiqr/shiroha-quiz/issues/169) · [#170 平板与大屏横屏自适应](https://github.com/reiqr/shiroha-quiz/issues/170)
   - Bug 反馈 Issue：[#172 跨时段「继续本轮」累加墙钟时间导致累计学习与记录用时虚高](https://github.com/reiqr/shiroha-quiz/issues/172)（上游作者已采纳，在 `v0.9.31-native` / 统一版 `v2.8.25-beta` 修复）
-  - Bug 修复 PR：[#173 修复滑动切题后新题回弹滑入与非宽屏切题不回到顶部](https://github.com/reiqr/shiroha-quiz/pull/173)
+  - Bug 修复 PR：[#173 修复滑动切题后新题回弹滑入与非宽屏切题不回到顶部](https://github.com/reiqr/shiroha-quiz/pull/173)（已合并）
   - 功能建议 Issue：[#174 导入时支持「更新已有题库但保留错题本与学习进度」](https://github.com/reiqr/shiroha-quiz/issues/174)
+  - 功能补齐 PR：[#179 Web 端导入支持「更新已有题库」、逐题确认与撤销](https://github.com/reiqr/shiroha-quiz/pull/179)
+  - 功能建议 Issue：[#180 双端支持代码题库智能排版与语法高亮（可选开关，不改动题库原文）](https://github.com/reiqr/shiroha-quiz/issues/180)
 
 <br>
 

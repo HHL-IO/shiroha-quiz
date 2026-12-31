@@ -2,7 +2,7 @@
 
 第一次导入题库，先按手里的文件选入口。下方提供可复制的示例、Excel 模板和完整操作指南。
 
-**版本提示**　v2.8.23-beta 请使用通用模板。Excel 单元格图片、解析图和 ZIP 图片包属于 v2.8.23.1-beta 的功能预览，v2.8.23-beta 尚不支持。可用版本见 [GitHub Releases](https://github.com/reiqr/shiroha-quiz/releases/latest)，更新内容见[版本记录](../CHANGELOG.md)。
+**版本提示**　本仓库为 **Shiroha Quiz+ 增强分支**（Android 最新正式版 `v0.9.31-plus` 见 [GitHub Releases](https://github.com/HHL-IO/shiroha-quiz/releases/latest)，Web Plus 在线版见 **[https://hhl-io.github.io/shiroha-quiz/](https://hhl-io.github.io/shiroha-quiz/)**，基于上游 `reiqr/shiroha-quiz` 独立维护）。上游 `v2.8.23-beta` 请使用通用模板；Excel 单元格图片、解析图和 ZIP 图片包属于后续功能预览，请以实际使用版本为准。更新内容见[版本记录](../CHANGELOG.md)。
 
 ## 目录
 
@@ -21,12 +21,13 @@
 | 手里的材料 | 怎么导入 | 示例和说明 |
 | --- | --- | --- |
 | Word、TXT 或粘贴的文字 | 用「导入题库」。题目和答案分开时选双文件 | [标准写法](./标准题库格式示例/标准题库格式示例.md#std-04) · [双文件对号](./标准题库格式示例/标准题库格式示例.md#std-12) |
+| 网页富文本 / 截图直接粘贴（Web Plus） | 在「导入题库」或编辑弹窗的题干/解析框直接 `Ctrl+V`（含 `<table>`、`<input>`、`<img>` 或剪贴板截图） | [图片标记与表格规则](./题库导入格式支持说明/Shiroha_Quiz_题库导入格式支持说明.md#format-15) |
 | 普通 Excel 或 CSV | 每行一题，章节和分类分列 | [下载 Excel 通用模板](./标准题库格式示例/Shiroha_Quiz_Excel题库导入通用模板.xlsx) |
 | 含图 XLSX 或一份 XLSX 加图片的 ZIP | 用普通导入，检查题干、选项和解析的图片归属 | [下载 Excel 图片题模板](../apps/web/data/excel-pictures.xlsx) · [图片与 ZIP 规则](./标准题库格式示例/标准题库格式示例.md#excel-图片与-zip-图片包) |
 | AI 整理的 JSON 或多个题库 | 用普通导入，勾选所需题库，分别新建或合并 | [可直接试导的 JSON](./标准题库格式示例/标准题库格式示例.md#std-16) |
 | 共用备选答案的 B 型题 | 原生 Android 按组导入 | [文本与 JSON 对照](./标准题库格式示例/标准题库格式示例.md#std-18) |
 | PDF 或扫描卷 | Web 先试提取文字，扫描件可用 OCR。Android 在线文档识别需上传原件 | [识别与核对](./题库导入策略与使用指南/Shiroha%20Quiz%20题库导入策略与使用指南.md) |
-| 含错题、收藏和记录的完整备份 | Web 用「设置/导出 → 导入备份 JSON/ZIP」，Android 用「我的 → 数据管理 → 导入题库」 | [WebDAV 云备份与恢复](./WebDAV云备份使用指南/Shiroha%20Quiz%20WebDAV%20云备份使用指南.md) |
+| 含错题、收藏和记录的完整备份 | Web 用「设置/导出 → 导入备份 JSON/ZIP」，Android 用「设置 → 数据管理 → 导入题库」 | [WebDAV 云备份与恢复](./WebDAV云备份使用指南/Shiroha%20Quiz%20WebDAV%20云备份使用指南.md) |
 
 ### 完整手册
 
@@ -38,7 +39,7 @@
 | 排查漏题、串题、图片错位或答案错配 | [题目导入解析方法说明](./题目导入解析方法说明/Shiroha%20Quiz%20题目导入解析方法说明.md) | [Word](./题目导入解析方法说明/Shiroha%20Quiz%20题目导入解析方法说明.docx) |
 | 上传、下载和恢复完整备份 | [WebDAV 云备份使用指南](./WebDAV云备份使用指南/Shiroha%20Quiz%20WebDAV%20云备份使用指南.md) | [Word](./WebDAV云备份使用指南/Shiroha%20Quiz%20WebDAV%20云备份使用指南.docx) |
 
-Android 也可在「我的 → 标准导入格式」离线查阅四份导入手册。桌面 Web 在「导入题库 → 查看导入格式说明」查看简例。
+Android 也可在「设置 → 标准导入格式」离线查阅四份导入手册（原版称「我的」）。桌面 Web 在「导入题库 → 查看导入格式说明」查看简例，并可在「管理题库」底部或「导入题库」一键加载内置测试题库（[`apps/web/data/plus-demo/`](../apps/web/data/plus-demo/)）。
 
 - [快速编辑、AI 请求头和 B 型题](./native/原生版更新说明-快速编辑与AI请求头及B型题.md)
 - [图片选项的编辑、作答与回看](./universal/图片选项更新与验收.md)

@@ -2,9 +2,34 @@
 
 ## Shiroha Quiz+ (Plus 独立分支)
 
-### Unreleased（`dev/shiroha-plus` 开发分支） · 2026-12-29
+### Unreleased（`dev/shiroha-plus` 开发分支） · 2026-12-31
 
-- **同步上游桌面 Web 版**：`apps/web` 与 `test/web-ai-practice` 原样同步到上游 `main`（`3e9a906f`，对应统一版 v2.8.24 ~ v2.8.27，Web `v0.8.24-alpha` / V47）。仅包含上游已有的修复与调整：完整顺序练习答题卡与按范围保留进度、练习计时口径修复、备份恢复前校验、继续练习判分失效提示、配伍题导出保留分组与公共解析、导入帮助与 AI 题库整理指南等。**不包含 Plus 原生增强，未改动 Android 原生代码**。
+#### Web 端 Plus 扩展层与图文全链路适配（已随 GitHub Pages 自动发布）
+
+- **通用图文与表格全链路适配**（`plus-image.js` / `plus-inline-blank.js`）：
+  - 支持标准 `[[SHIROHA_IMAGE:img_0001]]` 占位符按正文原位混排图片，兼容旧版未插占位符的题尾结构化图片兜底显示。
+  - 支持 Markdown 管道表格内嵌原位填空（如 `| 关系名 | 主码 | ____ |`），并对齐判分归一化规则（NFKC、全角标点转半角、去除空格、大小写不敏感，使 `A, B` / `A，B` / `A,B` 均可判对）。
+  - 新增全屏高清灯箱（50%–500% 缩放、拖拽平移、`1:1`、多图左右切换、`Esc` 安全关闭），透明黑线图在暗色模式下自动垫白底托盘并内置一键「反色」。
+  - 新增三态对照看图：顶部吸顶（修复 `overflow-x: hidden` 导致无法吸顶问题）、可拖拽浮窗，以及宽屏（≥1120px）左图右题分栏视图（自动折叠题干重复原图并避让右侧栏）。
+  - 严格隔离解析专属配图（`analysis` 内引用的图片答题前不泄露到题干，交卷或查看答案后渲染），并在编辑弹窗提供单题「实时效果预览」与「正文 / 解析 / 题尾」徽标。
+  - 支持导入页与编辑弹窗题干/解析 `Ctrl+V` 直接粘贴截图，以及通用网页富文本 HTML 粘贴（自动转换 `<table>` 为 Markdown 表格、文本 `<input>` 为 `____`、`<img>` 为占位符或待补图槽位，零站点特定耦合）。
+  - 新增大图自适应二次压缩（>220 KB 触发二次压缩）与「设置 / 导出」本地存储占用进度条（实时显示总占用与图片占比）。
+  - 新增内置 5 题「图文与表格适配测试题库」（`apps/web/data/plus-demo/plus-image-demo.json`，约 63.7 KB），并在「管理题库」底部与「导入题库」提供一键加载入口（同时提供代码与闪卡测试题库入口）。
+- **Web Plus 刷题与练习体验**（`plus-code.js` / `plus-type-progress.js` / `plus-scratchpad.js` / `plus-wrongbook.js` / `plus-anki.js` / `plus-overwrite.js` / `plus-ux.js`）：
+  - 新增独立模块化 Plus 扩展层：代码块智能排版与 IDEA 语法高亮、解析原位着色、Anki 闪卡遮罩背题、题库覆盖更新（保留错题/收藏/笔记与撤销）、填空题原位内联输入、PTA 风格分题型进度概览与顶栏一键切换题型、错题本主题库卡片视角与五种排序（含随机洗牌与题库直达入口）、沉浸练习点阵演算草稿纸、模拟考试悬浮草稿抽屉、AI 追问快捷语、首页指标卡片直达、回退重选、`?` 快捷键速查与考试响应式暗色适配。
+- **局域网无服务器双向同步**（`plus-lan-crypto.js` / `plus-lan-merge.js` / `plus-lan-sync.js` / `LanSyncBridge.cs`）：兼容 Android Plus 端互传合并与 `syncTombstones` 删除墓碑机制。
+- **GitHub Pages 自动化发布与测试**：新增 `.github/workflows/pages.yml`（构建与部署拆分双 Job 避免产物竞态），推送 `dev/shiroha-plus` 自动发布至 `https://hhl-io.github.io/shiroha-quiz/`；Web 端单元测试扩展至 **25 个测试套件**全部通过。
+
+#### Android 原生 Plus 增强（待随下一版签名 APK 发布）
+
+- **手写批注与点阵演算草稿纸重构**：重构手写批注工具栏、全域双模书写引擎与可调高度点阵草稿纸（新增 `QuestionInkControllerTest`、`QuestionInkUiTest`）。
+- **填空题原位内联输入**：支持题干与代码块内联填空输入及逐空判分着色（新增 `InlineBlankSupportTest`、`InlineBlankPracticeUiTest`）。
+- **PTA 风格分题型进度与顶栏一键切题型**：题库内按题型展示已练进度，练习顶部支持一键切换题型（新增 `BankTypeProgressAndSegmentedPracticeTest`、`PracticeTopTypeSwitcherUiTest`）。
+- **练习选择页与错题本筛选面板视觉重构**：引入语义图标、等宽栅格布局与题库列表折叠。
+
+#### 上游 Web 基线同步（2026-12-29）
+
+- **同步上游桌面 Web 版**：`apps/web` 与 `test/web-ai-practice` 原样同步到上游 `main`（`3e9a906f`，对应统一版 v2.8.24 ~ v2.8.27，Web `v0.8.24-alpha` / V47）。包含完整顺序练习答题卡与按范围保留进度、练习计时口径修复、备份恢复前校验、继续练习判分失效提示、配伍题导出保留分组与公共解析、导入帮助与 AI 题库整理指南等。
 
 ### v0.9.31-plus · 2026-12-27
 
