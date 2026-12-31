@@ -268,4 +268,38 @@ const meterDanger = imgMod.measureStorageUsage(mockStorage, { banks: [] }, 2100)
 assert.equal(meterDanger.level, 'danger');
 assert.ok(imgMod.renderStorageMeterHtml(meterDanger).includes('空间即将用尽'));
 
-console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter & PTA E-R table blanks passed');
+// 9. Built-in demo bank integrity (plus-image-demo.json)
+const demoPath = path.join(__dirname, '..', 'data', 'plus-demo', 'plus-image-demo.json');
+const demoRaw = fs.readFileSync(demoPath, 'utf8');
+assert.ok(Buffer.byteLength(demoRaw, 'utf8') < 260 * 1024, 'demo bank JSON must stay under 260 KB');
+const demoBank = JSON.parse(demoRaw);
+assert.equal(Array.isArray(demoBank.questions), true);
+assert.equal(demoBank.questions.length, 5);
+for (const dq of demoBank.questions) {
+  assert.ok(Array.isArray(dq.images) && dq.images.length >= 1, `${dq.id} should include images`);
+  for (const img of dq.images) {
+    assert.ok(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(img.dataUrl), `${dq.id}/${img.id} must be PNG data URL`);
+  }
+}
+const demoQ1 = demoBank.questions.find(q => q.id === 'img-demo-1');
+assert.ok(demoQ1.question.includes('[[SHIROHA_IMAGE:img_0001]]'));
+assert.ok(demoQ1.question.includes('| 关系名 | 主码 | 外码 |'));
+assert.equal(demoQ1.blankAnswers.length, 8);
+assert.equal(inlineMod.analyzeInlineBlanks(demoQ1).eligible, true);
+assert.equal(inlineMod.analyzeInlineBlanks(demoQ1).blankCount, 8);
+const demoQ2 = demoBank.questions.find(q => q.id === 'img-demo-2');
+assert.ok(demoQ2.question.includes('[[SHIROHA_IMAGE:img_0001]]'));
+assert.equal(demoQ2.question.includes('img_0002'), false);
+assert.ok(demoQ2.analysis.includes('[[SHIROHA_IMAGE:img_0002]]'));
+assert.deepEqual(imgMod.extractQuestionImagesForDisplay(demoQ2).map(x => x.id), ['img_0001']);
+const demoQ3 = demoBank.questions.find(q => q.id === 'img-demo-3');
+assert.deepEqual(imgMod.extractImageMarkers(demoQ3.question).map(m => m.id), ['img_0001', 'img_0002']);
+const demoQ4 = demoBank.questions.find(q => q.id === 'img-demo-4');
+assert.equal(demoQ4.blankAnswers.length, 3);
+assert.equal(inlineMod.analyzeInlineBlanks(demoQ4).blankCount, 3);
+const demoQ5 = demoBank.questions.find(q => q.id === 'img-demo-5');
+assert.equal(imgMod.hasImageMarker(demoQ5.question), false);
+assert.equal(demoQ5.blankAnswers.length, 2);
+assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
+
+console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter, PTA E-R table blanks & demo bank passed');

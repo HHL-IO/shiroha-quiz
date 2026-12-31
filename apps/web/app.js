@@ -186,7 +186,7 @@ function bindEvents(){
   $('#save-all-btn').onclick=saveState;
 $('#edit-insert-before-v391').onclick=()=>insertBankQuestionV391(false);
 $('#edit-insert-after-v391').onclick=()=>insertBankQuestionV391(true);
-$('#load-sample-btn').onclick=loadSample;$('#import-file').onchange=readImportFile;$('#parse-import-btn').onclick=parseImport;$('#confirm-import-btn').onclick=confirmImport;const findReplaceBtnV51=$('#find-replace-import-btn');if(findReplaceBtnV51)findReplaceBtnV51.onclick=openImportFindReplaceV51;const dualConfirmBtn=$('#dual-confirm-import-btn');if(dualConfirmBtn)dualConfirmBtn.onclick=confirmImport;bindImportSources();const ocrStartBtn=$('#ocr-start-btn');if(ocrStartBtn)ocrStartBtn.onclick=startPdfOcrImport;const ocrUseBtn=$('#ocr-use-text-btn');if(ocrUseBtn)ocrUseBtn.onclick=applyOcrTextToImport;const ocrCopyBtn=$('#ocr-copy-btn');if(ocrCopyBtn)ocrCopyBtn.onclick=copyOcrText;const ocrDocxBtn=$('#ocr-download-docx-btn');if(ocrDocxBtn)ocrDocxBtn.onclick=downloadOcrDocx;
+$('#load-sample-btn').onclick=loadSample;const plusImgDemoImportBtn=$('#plus-load-image-demo-import-btn');if(plusImgDemoImportBtn)plusImgDemoImportBtn.onclick=()=>loadPlusDemoBank('plus-image-demo','data/plus-demo/plus-image-demo.json','图文与表格适配测试题库',{jumpToBanks:true});$('#import-file').onchange=readImportFile;$('#parse-import-btn').onclick=parseImport;$('#confirm-import-btn').onclick=confirmImport;const findReplaceBtnV51=$('#find-replace-import-btn');if(findReplaceBtnV51)findReplaceBtnV51.onclick=openImportFindReplaceV51;const dualConfirmBtn=$('#dual-confirm-import-btn');if(dualConfirmBtn)dualConfirmBtn.onclick=confirmImport;bindImportSources();const ocrStartBtn=$('#ocr-start-btn');if(ocrStartBtn)ocrStartBtn.onclick=startPdfOcrImport;const ocrUseBtn=$('#ocr-use-text-btn');if(ocrUseBtn)ocrUseBtn.onclick=applyOcrTextToImport;const ocrCopyBtn=$('#ocr-copy-btn');if(ocrCopyBtn)ocrCopyBtn.onclick=copyOcrText;const ocrDocxBtn=$('#ocr-download-docx-btn');if(ocrDocxBtn)ocrDocxBtn.onclick=downloadOcrDocx;
 $('#dual-question-file').onchange=e=>readDualFile(e,'question');$('#dual-answer-file').onchange=e=>readDualFile(e,'answer');$('#parse-dual-import-btn').onclick=parseDualImport;$('#dual-load-sample-btn').onclick=loadDualSample;$('#revalidate-import-btn').onclick=()=>renderImportPreview(importCache);
 $('#edit-close-btn').onclick=closeEditModal;$('#edit-save-btn').onclick=saveEditQuestion;$('#edit-delete-btn').onclick=deleteEditQuestion;const pf=$('#import-preview-filter');if(pf)pf.onchange=e=>{importPreviewFilter=e.target.value;renderImportPreview(importCache)};const bid=$('#batch-delete-import-btn');if(bid)bid.onclick=batchDeleteImportSelected;const cis=$('#clear-import-selection-btn');if(cis)cis.onclick=()=>{importSelected.clear();renderImportPreview(importCache)};
 $('#dedupe-btn').onclick=dedupeActiveBank;$('#rename-bank-btn').onclick=renameActiveBank;$('#duplicate-bank-btn').onclick=duplicateActiveBank;$('#new-empty-bank-btn').onclick=newEmptyBank;$('#merge-bank-btn').onclick=mergeBankIntoActive;$('#bank-sort-mode').onchange=renderBankList;$('#start-practice-btn').onclick=startPractice;$('#reset-practice-btn').onclick=()=>{resetAiSinglePracticeV613();exitPracticeFocus();resetStudyPracticeForm();$('#practice-card').innerHTML='<div class="empty">选择条件后点击“开始练习”。</div>';practice={items:[],idx:0,answered:0,correct:0,wrong:0,start:0};$('#practice-progress').textContent='0 / 0';syncPracticeStartUiV58916(true)};
@@ -11456,6 +11456,7 @@ function bindV25ToV28Events(){
 }
 function ensureV25ToV28Panels(){
   ensureBuiltInPanelV252();
+  ensurePlusDemoBankPanel();
   ensureFavoritePanelV27();
 }
 function ensureBuiltInPanelV252(){
@@ -11463,6 +11464,16 @@ function ensureBuiltInPanelV252(){
   const bankList=$('#bank-list');if(!bankList)return;
   bankList.insertAdjacentHTML('afterend',`<div id="builtin-bank-panel-v252" class="bank-tools"><button id="load-built-in-bank-btn-panel" class="ghost" type="button">加载内置 C1 题库</button></div>`);
   $('#load-built-in-bank-btn-panel').onclick=()=>loadBuiltInBankV252();
+}
+function ensurePlusDemoBankPanel(){
+  if($('#plus-demo-banks-panel'))return;
+  const anchor=$('#builtin-bank-panel-v252')||$('#bank-list');
+  if(!anchor||typeof anchor.insertAdjacentHTML!=='function')return;
+  anchor.insertAdjacentHTML('afterend',`<div id="plus-demo-banks-panel" class="bank-tools plus-demo-banks-panel"><span class="muted plus-demo-banks-label">测试题库：</span><button id="plus-load-image-demo-btn" class="ghost mini-btn" type="button">加载图文适配测试题库</button><button id="plus-load-code-demo-btn" class="ghost mini-btn" type="button">加载代码与闪卡测试题库</button></div>`);
+  const imgBtn=$('#plus-load-image-demo-btn');
+  if(imgBtn)imgBtn.onclick=()=>loadPlusDemoBank('plus-image-demo','data/plus-demo/plus-image-demo.json','图文与表格适配测试题库');
+  const codeBtn=$('#plus-load-code-demo-btn');
+  if(codeBtn)codeBtn.onclick=()=>loadPlusDemoBank('plus-code-demo','data/plus-demo/plus-test-v1.json','Plus Web 功能手动测试题库 v1');
 }
 function renderBuiltInPanelV252(){
   const panel=$('#builtin-bank-panel-v252');
@@ -11499,6 +11510,23 @@ async function loadBuiltInBankV252(){
     state.settings={...(state.settings||{}),suppressDefaultBank:false};
     setPracticeBankScopeV8916(bank.id,true);saveSilent();renderAll();toast(`已加载内置题库：${bank.name}，共 ${bank.questions.length} 题。`,'ok');
   }catch(e){warnDev('加载内置题库失败',e);toast('加载内置题库失败：'+e.message,'danger')}
+}
+async function loadPlusDemoBank(bankId,url,fallbackTitle,opts={}){
+  try{
+    const data=await fetchJsonLocalV252(url);
+    if(!data||!Array.isArray(data.questions))throw new Error('测试题库数据格式无效');
+    const questions=(data.questions||[]).map((q,i)=>normalizeQuestion(q,i)).filter(q=>q.question);
+    if(!questions.length)throw new Error('测试题库为空');
+    const old=state.banks.findIndex(b=>b.id===bankId);
+    const createdAt=old>=0?(state.banks[old].createdAt||now()):now();
+    const bank={id:bankId,name:data.meta?.title||fallbackTitle||'测试题库',groupName:'',createdAt,updatedAt:now(),questions,builtInLazy:false};
+    if(old>=0)state.banks[old]=bank;else state.banks.push(bank);
+    setPracticeBankScopeV8916(bank.id,true);
+    saveSilent();
+    renderAll();
+    if(opts&&opts.jumpToBanks&&typeof switchViewV45==='function')switchViewV45('banks');
+    toast(`已加载「${bank.name}」（共 ${bank.questions.length} 题），可点击「单独练习」或「开始刷题」体验。`,'ok');
+  }catch(e){warnDev('加载测试题库失败',e);toast('加载测试题库失败：'+e.message,'danger')}
 }
 function readCustomCountV60(selector,fallback=20){
   const el=selector?$(selector):null;const raw=el?Number(el.value):NaN;const n=Number.isFinite(raw)?Math.floor(raw):Number(fallback||20);

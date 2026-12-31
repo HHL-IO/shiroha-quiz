@@ -1859,3 +1859,18 @@ dialog.plus-img-lightbox::backdrop {
     width: calc(100vw - 16px);
   }
 }
+
+.plus-demo-banks-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line, rgba(128, 128, 128, 0.25));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.plus-demo-banks-label {
+  font-size: 12px;
+}
+
