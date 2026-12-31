@@ -595,7 +595,10 @@
     const invertBtn = dialog.querySelector('[data-lb="invert"]');
 
     const syncTransform = () => {
-      imgEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+      // 缩放与平移必须作用在整块白底托盘（.plus-lb-stage）上，而不是内部的 <img>：
+      // 托盘背景是固定布局尺寸的，只缩放 <img> 会让透明 PNG 的图案放大溢出、白底停在原地。
+      stageEl.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+      imgEl.style.transform = '';
       imgEl.classList.toggle('is-natural', !fitMode);
       stageEl.classList.toggle('is-white-plate', whitePlate);
       stageEl.classList.toggle('is-inverted', inverted);

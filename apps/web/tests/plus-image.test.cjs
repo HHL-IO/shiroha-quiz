@@ -302,4 +302,118 @@ assert.equal(imgMod.hasImageMarker(demoQ5.question), false);
 assert.equal(demoQ5.blankAnswers.length, 2);
 assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
 
+// 10. Lightbox: white plate and image must share one zoom transform (transparent PNG regression)
+(function testLightboxPlateZoom() {
+  function makeClassList(initial) {
+    const set = new Set(initial || []);
+    return {
+      add: n => set.add(n),
+      remove: n => set.delete(n),
+      contains: n => set.has(n),
+      toggle: (n, force) => {
+        const on = force === undefined ? !set.has(n) : !!force;
+        if (on) set.add(n); else set.delete(n);
+        return on;
+      }
+    };
+  }
+  function makeEl(tag, classes, attrs) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      style: {},
+      className: '',
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      attrs: Object.assign({}, attrs || {}),
+      listeners: {},
+      children: [],
+      classList: makeClassList(classes),
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      emit(type, event) { (this.listeners[type] || []).forEach(fn => fn(event)); },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      appendChild(child) { this.children.push(child); return child; },
+      querySelector() { return null; },
+      remove() { this.removed = true; }
+    };
+  }
+  const btn = (act) => makeEl('button', ['plus-lb-btn'], { 'data-lb': act });
+  const stage = makeEl('div', ['plus-lb-stage', 'is-white-plate']);
+  const img = makeEl('img', ['plus-lb-img']);
+  const viewport = makeEl('div', ['plus-lb-viewport']);
+  const zoomEl = makeEl('span', ['plus-lb-zoom']);
+  const map = {
+    '.plus-lb-title': makeEl('b', ['plus-lb-title']),
+    '.plus-lb-counter': makeEl('span', ['plus-lb-counter']),
+    '.plus-lb-zoom': zoomEl,
+    '.plus-lb-viewport': viewport,
+    '.plus-lb-stage': stage,
+    '.plus-lb-img': img,
+    '[data-lb="prev"]': btn('prev'),
+    '[data-lb="next"]': btn('next'),
+    '[data-lb="plate"]': btn('plate'),
+    '[data-lb="invert"]': btn('invert')
+  };
+  const fitBtn = btn('fit');
+  const oneBtn = btn('one');
+  const plateBtn = map['[data-lb="plate"]'];
+  const dialog = makeEl('dialog', ['plus-img-lightbox']);
+  dialog.querySelector = sel => map[sel] || null;
+  dialog.showModal = function () { this.open = true; };
+  dialog.close = function () { this.open = false; this.emit('close', {}); };
+
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    body: makeEl('body'),
+    createElement: tag => (String(tag).toLowerCase() === 'dialog' ? dialog : makeEl(tag))
+  };
+  try {
+    const opened = imgMod.openLightbox([{ src: PNG_A, alt: '流程图' }], 0);
+    assert.ok(opened, 'lightbox dialog should open');
+    assert.equal(stage.style.transform, 'translate(0px, 0px) scale(1)');
+    assert.equal(img.style.transform, '', 'inner <img> must not carry its own zoom transform');
+
+    // Wheel zoom up: plate (stage) scales together with the image
+    viewport.emit('wheel', { deltaY: -120, preventDefault() {} });
+    assert.ok(/scale\(1\.25\)/.test(stage.style.transform), `stage should carry zoom, got: ${stage.style.transform}`);
+    assert.equal(img.style.transform, '');
+    assert.equal(zoomEl.textContent, '125%');
+    assert.ok(stage.classList.contains('is-white-plate'), 'white plate stays on the scaled stage');
+
+    // Wheel zoom down below fit
+    viewport.emit('wheel', { deltaY: 120, preventDefault() {} });
+    assert.ok(/scale\(1\)/.test(stage.style.transform));
+    viewport.emit('wheel', { deltaY: 120, preventDefault() {} });
+    assert.ok(/scale\(0\.75\)/.test(stage.style.transform), `plate and image shrink together, got: ${stage.style.transform}`);
+
+    const click = (target) => dialog.emit('click', { target: { closest: sel => (sel === '[data-lb]' ? target : null) } });
+
+    // Plate toggle swaps background on the same scaled element
+    click(plateBtn);
+    assert.equal(stage.classList.contains('is-white-plate'), false);
+    click(plateBtn);
+    assert.equal(stage.classList.contains('is-white-plate'), true);
+
+    // 1:1 natural size then fit
+    click(oneBtn);
+    assert.ok(img.classList.contains('is-natural'));
+    assert.equal(stage.style.transform, 'translate(0px, 0px) scale(1)');
+    click(fitBtn);
+    assert.equal(img.classList.contains('is-natural'), false);
+    assert.equal(zoomEl.textContent, '100%');
+
+    // Invert still applies only as a filter on the image
+    click(map['[data-lb="invert"]']);
+    assert.ok(stage.classList.contains('is-inverted'));
+    assert.ok(!img.classList.contains('is-inverted'));
+
+    dialog.close();
+    assert.equal(dialog.removed, true);
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+})();
+
 console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter, PTA E-R table blanks & demo bank passed');
