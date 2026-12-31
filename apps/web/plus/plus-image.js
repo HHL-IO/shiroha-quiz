@@ -23,10 +23,12 @@
 
   const pinState = {
     pinned: false,
-    mode: 'sticky', // 'sticky' | 'float'
+    mode: 'sticky', // 'sticky' | 'float' | 'split'
     images: [],
     index: 0,
     zoom: 1,
+    panX: 0,
+    panY: 0,
     inverted: false,
     whitePlate: true,
     collapsed: false,
@@ -37,6 +39,9 @@
   let initialized = false;
   let activeLightbox = null;
   let floatDockEl = null;
+  let pinDockEl = null;
+  let pinDockMode = '';
+  let pinDockRefs = null;
 
   function escHtml(value) {
     return String(value == null ? '' : value)
@@ -503,7 +508,21 @@
   function clampZoom(z) {
     const n = Number(z);
     if (!Number.isFinite(n)) return 1;
-    return Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, n)) * 100) / 100;
+    return Math.round(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, n)) * 1000) / 1000;
+  }
+
+  // 平移边界：已缩放内容超出视口的尺寸一半，外加 16px 余量；测量值不完整时返回 Infinity 表示不限制
+  function panBoundsForLayout(layoutW, layoutH, viewW, viewH, zoom) {
+    const w = Number(layoutW) || 0;
+    const h = Number(layoutH) || 0;
+    const vw = Number(viewW) || 0;
+    const vh = Number(viewH) || 0;
+    const z = Number(zoom) || 1;
+    if (!w || !h || !vw || !vh) return { maxX: Infinity, maxY: Infinity };
+    return {
+      maxX: Math.max(0, (w * z - vw) / 2) + 16,
+      maxY: Math.max(0, (h * z - vh) / 2) + 16
+    };
   }
 
   function resolveLightboxScope(imgEl) {
@@ -645,6 +664,40 @@
       stageEl.classList.toggle('is-draggable', zoom > 1.01 || !fitMode);
     };
 
+    // 平移边界：以「已缩放图片比视口多出来的部分」为上限，外加 16px 视觉余量，避免把图拖出视野找不回来
+    const clampPan = () => {
+      const bounds = panBoundsForLayout(stageEl.offsetWidth, stageEl.offsetHeight, viewportEl.clientWidth, viewportEl.clientHeight, zoom);
+      if (!Number.isFinite(bounds.maxX) || !Number.isFinite(bounds.maxY)) return;
+      panX = Math.max(-bounds.maxX, Math.min(bounds.maxX, panX));
+      panY = Math.max(-bounds.maxY, Math.min(bounds.maxY, panY));
+    };
+
+    // 以指针位置为锚点缩放：缩放前后指针下的图像内容保持不动（未给坐标时围绕视图中心缩放）
+    const setZoom = (nextZoom, anchorX, anchorY) => {
+      const target = clampZoom(nextZoom);
+      if (!Number.isFinite(target)) return;
+      if (typeof anchorX === 'number' && typeof anchorY === 'number' && typeof stageEl.getBoundingClientRect === 'function') {
+        const rect = stageEl.getBoundingClientRect();
+        const layoutW = Number(stageEl.offsetWidth) || 0;
+        if (rect.width > 0 && layoutW > 0) {
+          const center0x = rect.left + rect.width / 2 - panX;
+          const center0y = rect.top + rect.height / 2 - panY;
+          const localX = (anchorX - center0x - panX) / zoom;
+          const localY = (anchorY - center0y - panY) / zoom;
+          panX = anchorX - center0x - target * localX;
+          panY = anchorY - center0y - target * localY;
+        }
+      }
+      zoom = target;
+      if (zoom <= 1 && fitMode) {
+        panX = 0;
+        panY = 0;
+      } else {
+        clampPan();
+      }
+      syncTransform();
+    };
+
     const resetFit = () => {
       fitMode = true;
       zoom = 1;
@@ -671,12 +724,7 @@
     };
 
     const zoomBy = delta => {
-      zoom = clampZoom(zoom + delta);
-      if (zoom <= 1 && fitMode) {
-        panX = 0;
-        panY = 0;
-      }
-      syncTransform();
+      setZoom(zoom + delta);
     };
 
     dialog.addEventListener('click', e => {
@@ -696,10 +744,12 @@
         } else if (act === 'plate') {
           whitePlate = !whitePlate;
           pinState.whitePlate = whitePlate;
+          saveImagePrefs();
           syncTransform();
         } else if (act === 'invert') {
           inverted = !inverted;
           pinState.inverted = inverted;
+          saveImagePrefs();
           syncTransform();
         } else if (act === 'prev') switchBy(-1);
         else if (act === 'next') switchBy(1);
@@ -712,7 +762,13 @@
 
     viewportEl.addEventListener('wheel', e => {
       e.preventDefault();
-      zoomBy(e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP);
+      // 按滚轮增量连续缩放（触控板/高精度滚轮也跟手），并以鼠标位置为锚点；
+      // Ctrl+滚轮（触控板双指捏合）用更细的灵敏度。
+      const pixelDelta = e.deltaMode === 1 ? e.deltaY * 16 : (e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY);
+      const delta = Number.isFinite(pixelDelta) ? pixelDelta : 0;
+      const unit = e.ctrlKey ? 0.005 : 0.002;
+      const factor = Math.max(0.5, Math.min(2, Math.exp(-delta * unit)));
+      setZoom(zoom * factor, e.clientX, e.clientY);
     }, { passive: false });
 
     stageEl.addEventListener('dblclick', e => {
@@ -720,8 +776,7 @@
       if (zoom > 1.05 || !fitMode) {
         resetFit();
       } else {
-        zoom = 2;
-        syncTransform();
+        setZoom(2);
       }
     });
 
@@ -740,6 +795,7 @@
       if (!dragging) return;
       panX = panStartX + (e.clientX - dragStartX);
       panY = panStartY + (e.clientY - dragStartY);
+      clampPan();
       syncTransform();
     });
 
@@ -768,12 +824,14 @@
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const dist = Math.hypot(dx, dy) || 1;
-        zoom = clampZoom(pinchStartZoom * (dist / pinchStartDist));
-        syncTransform();
+        const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        setZoom(pinchStartZoom * (dist / pinchStartDist), midX, midY);
       } else if (e.touches.length === 1 && dragging) {
         e.preventDefault();
         panX = panStartX + (e.touches[0].clientX - dragStartX);
         panY = panStartY + (e.touches[0].clientY - dragStartY);
+        clampPan();
         syncTransform();
       }
     }, { passive: false });
@@ -824,14 +882,43 @@
     return document.getElementById('plus-img-pin-mount');
   }
 
+  const SPLIT_MIN_WIDTH = 1120; // 与 plus.css 分栏 @media (min-width:1120px) 保持一致
+  const PIN_PREFS_KEY = 'shiroha_plus_image_prefs_v1';
+
   function canSplitMode() {
     if (typeof document === 'undefined' || !document.getElementById) return false;
     if (!getStickyMount()) return false;
     if (!document.getElementById('practice-card')) return false;
-    if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1120) {
+    if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < SPLIT_MIN_WIDTH) {
       return false;
     }
     return true;
+  }
+
+  function loadImagePrefs() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.getItem !== 'function') return;
+      const raw = JSON.parse(localStorage.getItem(PIN_PREFS_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return;
+      if (typeof raw.whitePlate === 'boolean') pinState.whitePlate = raw.whitePlate;
+      if (typeof raw.inverted === 'boolean') pinState.inverted = raw.inverted;
+      if (raw.mode === 'sticky' || raw.mode === 'float' || raw.mode === 'split') pinState.mode = raw.mode;
+    } catch (_) {}
+  }
+
+  function saveImagePrefs() {
+    try {
+      if (typeof localStorage === 'undefined' || !localStorage || typeof localStorage.setItem !== 'function') return;
+      localStorage.setItem(PIN_PREFS_KEY, JSON.stringify({
+        whitePlate: !!pinState.whitePlate,
+        inverted: !!pinState.inverted,
+        mode: pinState.mode
+      }));
+    } catch (_) {}
+  }
+
+  function pinDockImageKey(images) {
+    return (Array.isArray(images) ? images : []).map(it => `${it && it.id || ''}:${it && it.src ? it.src.length : 0}`).join('|');
   }
 
   function syncPracticeSplitClass(active) {
@@ -859,12 +946,67 @@
     pinState.images = [];
     pinState.index = 0;
     pinState.zoom = 1;
+    pinState.panX = 0;
+    pinState.panY = 0;
     pinState.collapsed = false;
+    pinDockEl = null;
+    pinDockRefs = null;
+    pinDockMode = '';
     const mount = getStickyMount();
     if (mount) mount.innerHTML = '';
     syncPracticeSplitClass(false);
     removeFloatDock();
     syncPinToolbarButton();
+  }
+
+  function pinDockTransformStyle() {
+    const x = pinState.panX || 0;
+    const y = pinState.panY || 0;
+    if (Math.abs(pinState.zoom - 1) < 0.001 && !x && !y) return '';
+    return `translate(${x}px, ${y}px) scale(${pinState.zoom})`;
+  }
+
+  function clampPinPan(refs) {
+    const img = refs && refs.img;
+    const body = refs && refs.bodyEl;
+    if (!img || !body) return;
+    const bounds = panBoundsForLayout(img.offsetWidth, img.offsetHeight, body.clientWidth, body.clientHeight, pinState.zoom);
+    if (!Number.isFinite(bounds.maxX) || !Number.isFinite(bounds.maxY)) return;
+    pinState.panX = Math.max(-bounds.maxX, Math.min(bounds.maxX, pinState.panX || 0));
+    pinState.panY = Math.max(-bounds.maxY, Math.min(bounds.maxY, pinState.panY || 0));
+  }
+
+  // 增量刷新图钉面板内容：缩放/换图/反色/白底/收起只在原 DOM 上改样式与文本，避免整块重建闪烁
+  function syncPinDockContent(dock, refs, effectiveMode) {
+    const cur = pinState.images[pinState.index] || pinState.images[0] || {};
+    const multi = pinState.images.length > 1;
+    if (dock && dock.classList) dock.classList.toggle('is-collapsed', !!pinState.collapsed);
+    if (refs.counterEl) refs.counterEl.textContent = multi ? `${pinState.index + 1}/${pinState.images.length}` : '';
+    if (refs.prevBtn) refs.prevBtn.hidden = !multi;
+    if (refs.nextBtn) refs.nextBtn.hidden = !multi;
+    if (refs.zoomEl) refs.zoomEl.textContent = `${Math.round(pinState.zoom * 100)}%`;
+    if (refs.invertBtn) refs.invertBtn.classList.toggle('is-active', !!pinState.inverted);
+    if (refs.plateBtn) {
+      refs.plateBtn.classList.toggle('is-active', !!pinState.whitePlate);
+      refs.plateBtn.textContent = pinState.whitePlate ? '白底' : '深底';
+    }
+    if (refs.collapseBtn) {
+      refs.collapseBtn.textContent = pinState.collapsed ? '展开' : '收起';
+      refs.collapseBtn.title = pinState.collapsed ? '展开' : '收起';
+    }
+    if (refs.bodyEl) {
+      refs.bodyEl.classList.toggle('is-white-plate', !!pinState.whitePlate);
+      refs.bodyEl.classList.toggle('is-inverted', !!pinState.inverted);
+      refs.bodyEl.classList.toggle('is-pannable', pinState.zoom > 1.001);
+    }
+    if (refs.img) {
+      if (refs.src !== cur.src) {
+        refs.img.src = cur.src || '';
+        refs.src = cur.src || '';
+      }
+      refs.img.alt = cur.alt || '题目图片';
+      refs.img.style.transform = pinDockTransformStyle();
+    }
   }
 
   function renderPinDock() {
@@ -874,6 +1016,9 @@
       if (mount) mount.innerHTML = '';
       syncPracticeSplitClass(false);
       removeFloatDock();
+      pinDockEl = null;
+      pinDockRefs = null;
+      pinDockMode = '';
       syncPinToolbarButton();
       return;
     }
@@ -884,9 +1029,13 @@
     if (pinState.mode === 'split' && canSplit) effectiveMode = 'split';
     else if (pinState.mode === 'split' && canSticky) effectiveMode = 'sticky';
     else if (pinState.mode === 'sticky' && canSticky) effectiveMode = 'sticky';
-    const cur = pinState.images[pinState.index];
-    const multi = pinState.images.length > 1;
-    const isFit = Math.abs(pinState.zoom - 1) < 0.001;
+
+    // 同一模式且面板还在 DOM 里：只做增量更新（不重建、不重置滚动/焦点）
+    if (pinDockEl && pinDockRefs && pinDockMode === effectiveMode && pinDockEl.isConnected !== false) {
+      syncPinDockContent(pinDockEl, pinDockRefs, effectiveMode);
+      syncPinToolbarButton();
+      return;
+    }
 
     const modeButtons = [];
     if (effectiveMode === 'sticky') {
@@ -901,32 +1050,42 @@
     }
 
     const dock = document.createElement('div');
-    dock.className = `plus-img-pin-dock is-${effectiveMode}${pinState.collapsed ? ' is-collapsed' : ''}`;
+    dock.className = `plus-img-pin-dock is-${effectiveMode}`;
     dock.setAttribute('role', 'region');
     dock.setAttribute('aria-label', '固定看图对照面板');
 
-    const imgAttrs = isFit
-      ? 'class="plus-pin-img is-fit"'
-      : `class="plus-pin-img" style="width:${Math.round(pinState.zoom * 100)}%"`;
-
     dock.innerHTML =
       `<div class="plus-pin-head">` +
-      `<div class="plus-pin-meta"><b>对照看图</b>${multi ? `<span class="plus-pin-counter">${pinState.index + 1}/${pinState.images.length}</span>` : ''}</div>` +
+      `<div class="plus-pin-meta"><b>对照看图</b><span class="plus-pin-counter"></span></div>` +
       `<div class="plus-pin-actions">` +
-      (multi ? `<button type="button" class="plus-pin-btn" data-pin="prev" title="上一张">‹</button><button type="button" class="plus-pin-btn" data-pin="next" title="下一张">›</button>` : '') +
+      `<button type="button" class="plus-pin-btn" data-pin="prev" title="上一张">‹</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="next" title="下一张">›</button>` +
       `<button type="button" class="plus-pin-btn" data-pin="out" title="缩小">−</button>` +
-      `<span class="plus-pin-zoom">${Math.round(pinState.zoom * 100)}%</span>` +
+      `<span class="plus-pin-zoom">100%</span>` +
       `<button type="button" class="plus-pin-btn" data-pin="in" title="放大">+</button>` +
-      `<button type="button" class="plus-pin-btn${pinState.inverted ? ' is-active' : ''}" data-pin="invert" title="反色护眼">反色</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="invert" title="反色护眼">反色</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="plate" title="切换白底/深底托盘">白底</button>` +
       `<button type="button" class="plus-pin-btn" data-pin="zoom" title="全屏放大">全屏</button>` +
       modeButtons.join('') +
-      `<button type="button" class="plus-pin-btn" data-pin="collapse" title="${pinState.collapsed ? '展开' : '收起'}">${pinState.collapsed ? '展开' : '收起'}</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="collapse" title="收起">收起</button>` +
       `<button type="button" class="plus-pin-btn is-close" data-pin="close" title="关闭对照">×</button>` +
       `</div>` +
       `</div>` +
-      `<div class="plus-pin-body${pinState.whitePlate ? ' is-white-plate' : ''}${pinState.inverted ? ' is-inverted' : ''}">` +
-      `<img ${imgAttrs} src="${escHtml(cur.src)}" alt="${escHtml(cur.alt || '题目图片')}">` +
-      `</div>`;
+      `<div class="plus-pin-body"><img class="plus-pin-img is-fit" alt="" draggable="false"></div>`;
+
+    const refs = {
+      headEl: dock.querySelector('.plus-pin-head'),
+      bodyEl: dock.querySelector('.plus-pin-body'),
+      img: dock.querySelector('.plus-pin-img'),
+      zoomEl: dock.querySelector('.plus-pin-zoom'),
+      counterEl: dock.querySelector('.plus-pin-counter'),
+      prevBtn: dock.querySelector('[data-pin="prev"]'),
+      nextBtn: dock.querySelector('[data-pin="next"]'),
+      invertBtn: dock.querySelector('[data-pin="invert"]'),
+      plateBtn: dock.querySelector('[data-pin="plate"]'),
+      collapseBtn: dock.querySelector('[data-pin="collapse"]'),
+      src: null
+    };
 
     dock.addEventListener('click', e => {
       const btn = e.target.closest?.('[data-pin]');
@@ -934,40 +1093,84 @@
       const act = btn.getAttribute('data-pin');
       if (act === 'close') {
         closePinDock();
-      } else if (act === 'prev') {
-        pinState.index = (pinState.index - 1 + pinState.images.length) % pinState.images.length;
+        return;
+      }
+      if (act === 'zoom') {
+        openLightbox(pinState.images, pinState.index);
+        return;
+      }
+      if (act === 'prev' || act === 'next') {
+        const n = pinState.images.length;
+        pinState.index = (pinState.index + (act === 'next' ? 1 : n - 1)) % n;
         pinState.zoom = 1;
-        renderPinDock();
-      } else if (act === 'next') {
-        pinState.index = (pinState.index + 1) % pinState.images.length;
-        pinState.zoom = 1;
-        renderPinDock();
+        pinState.panX = 0;
+        pinState.panY = 0;
       } else if (act === 'in') {
         pinState.zoom = clampZoom(pinState.zoom + ZOOM_STEP);
-        renderPinDock();
       } else if (act === 'out') {
         pinState.zoom = clampZoom(pinState.zoom - ZOOM_STEP);
-        renderPinDock();
       } else if (act === 'invert') {
         pinState.inverted = !pinState.inverted;
-        renderPinDock();
+        saveImagePrefs();
+      } else if (act === 'plate') {
+        pinState.whitePlate = !pinState.whitePlate;
+        saveImagePrefs();
       } else if (act === 'mode-sticky') {
         pinState.mode = 'sticky';
-        renderPinDock();
+        saveImagePrefs();
       } else if (act === 'mode-split') {
         pinState.mode = 'split';
         pinState.collapsed = false;
-        renderPinDock();
+        saveImagePrefs();
       } else if (act === 'mode-float' || act === 'mode') {
         pinState.mode = act === 'mode-float' ? 'float' : (effectiveMode === 'sticky' ? 'float' : 'sticky');
-        renderPinDock();
+        saveImagePrefs();
       } else if (act === 'collapse') {
         pinState.collapsed = !pinState.collapsed;
-        renderPinDock();
-      } else if (act === 'zoom') {
-        openLightbox(pinState.images, pinState.index);
       }
+      if (pinState.zoom <= 1.0001) {
+        pinState.panX = 0;
+        pinState.panY = 0;
+      } else {
+        clampPinPan(refs);
+      }
+      if (act === 'mode-sticky' || act === 'mode-split' || act === 'mode-float' || act === 'mode') {
+        renderPinDock();
+        return;
+      }
+      syncPinDockContent(dock, refs, effectiveMode);
     });
+
+    // 放大后可在图内拖动平移（仍受边界限制）
+    if (refs.bodyEl && refs.bodyEl.addEventListener) {
+      let panning = false;
+      let sx = 0, sy = 0, px = 0, py = 0;
+      refs.bodyEl.addEventListener('pointerdown', e => {
+        if (pinState.zoom <= 1.001) return;
+        if (e.target && e.target.closest && e.target.closest('button')) return;
+        panning = true;
+        sx = e.clientX;
+        sy = e.clientY;
+        px = pinState.panX || 0;
+        py = pinState.panY || 0;
+        try { refs.bodyEl.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      refs.bodyEl.addEventListener('pointermove', e => {
+        if (!panning) return;
+        pinState.panX = px + (e.clientX - sx);
+        pinState.panY = py + (e.clientY - sy);
+        clampPinPan(refs);
+        if (refs.img) refs.img.style.transform = pinDockTransformStyle();
+      });
+      const stopPan = () => { panning = false; };
+      refs.bodyEl.addEventListener('pointerup', stopPan);
+      refs.bodyEl.addEventListener('pointercancel', stopPan);
+    }
+
+    pinDockEl = dock;
+    pinDockRefs = refs;
+    pinDockMode = effectiveMode;
+    syncPinDockContent(dock, refs, effectiveMode);
 
     if (effectiveMode === 'float') {
       syncPracticeSplitClass(false);
@@ -977,16 +1180,16 @@
         dock.style.right = 'auto';
         dock.style.bottom = 'auto';
       }
-      const head = dock.querySelector('.plus-pin-head');
+      const head = refs.headEl;
       if (head) {
         let moving = false;
-        let sx = 0, sy = 0, sl = 0, st = 0;
+        let hx = 0, hy = 0, sl = 0, st = 0;
         head.addEventListener('pointerdown', e => {
           if (e.target.closest?.('button')) return;
           const rect = dock.getBoundingClientRect();
           moving = true;
-          sx = e.clientX;
-          sy = e.clientY;
+          hx = e.clientX;
+          hy = e.clientY;
           sl = rect.left;
           st = rect.top;
           try { head.setPointerCapture(e.pointerId); } catch (_) {}
@@ -995,8 +1198,8 @@
           if (!moving) return;
           const maxLeft = Math.max(8, window.innerWidth - 160);
           const maxTop = Math.max(8, window.innerHeight - 60);
-          const left = Math.max(8, Math.min(maxLeft, sl + (e.clientX - sx)));
-          const top = Math.max(8, Math.min(maxTop, st + (e.clientY - sy)));
+          const left = Math.max(8, Math.min(maxLeft, sl + (e.clientX - hx)));
+          const top = Math.max(8, Math.min(maxTop, st + (e.clientY - hy)));
           pinState.floatPos = { left, top };
           dock.style.left = `${left}px`;
           dock.style.top = `${top}px`;
@@ -1031,10 +1234,12 @@
     pinState.images = list;
     pinState.index = Math.max(0, Math.min(list.length - 1, Number(startIndex || 0) || 0));
     pinState.zoom = 1;
+    pinState.panX = 0;
+    pinState.panY = 0;
     pinState.collapsed = false;
     if (opts.mode === 'float' || opts.mode === 'sticky' || opts.mode === 'split') {
       pinState.mode = opts.mode;
-    } else {
+    } else if (pinState.mode !== 'sticky' && pinState.mode !== 'float' && pinState.mode !== 'split') {
       pinState.mode = getStickyMount() ? 'sticky' : 'float';
     }
     renderPinDock();
@@ -1051,7 +1256,7 @@
       : containerSelector;
     let images = extractQuestionImagesForDisplay(q);
     if (!images.length && container) images = extractQuestionImagesForDisplay(container);
-    return openPinDock(container, images, 0, { mode: getStickyMount() ? 'sticky' : 'float' });
+    return openPinDock(container, images, 0);
   }
 
   function syncPinForPractice(containerSelector, q) {
@@ -1066,16 +1271,22 @@
     let images = extractQuestionImagesForDisplay(q);
     if (!images.length && container) images = extractQuestionImagesForDisplay(container);
     if (!images.length) {
-      const mount = getStickyMount();
-      if (mount) mount.innerHTML = '';
-      syncPracticeSplitClass(false);
-      removeFloatDock();
-      syncPinToolbarButton();
+      // 切到无图题：收起对照并解除固定，避免下一道有图题又凭空弹出
+      closePinDock();
+      return;
+    }
+    // 同一组图（例如作答后整卡重渲染）保留原有缩放与翻到的图片
+    if (pinDockImageKey(pinState.images) === pinDockImageKey(images)) {
+      pinState.images = images;
+      if (pinState.index < 0 || pinState.index >= images.length) pinState.index = 0;
+      renderPinDock();
       return;
     }
     pinState.images = images;
     pinState.index = 0;
     pinState.zoom = 1;
+    pinState.panX = 0;
+    pinState.panY = 0;
     renderPinDock();
   }
 
@@ -1405,7 +1616,6 @@
       `</div>`;
   }
 
-  let resizeTimer = 0;
   function init() {
     if (initialized) return;
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
@@ -1430,8 +1640,8 @@
           const items = extractQuestionImagesForDisplay(scope);
           const curSrc = img && (img.getAttribute('src') || img.src || '');
           const startIdx = Math.max(0, items.findIndex(it => it.src === curSrc));
-          const mode = examQ ? 'float' : (getStickyMount() ? 'sticky' : 'float');
-          openPinDock(scope, items, startIdx, { mode });
+          // 考试中强制浮窗以免改造试卷布局；练习/题目区沿用用户上次选择的对照模式（默认吸顶）
+          openPinDock(scope, items, startIdx, examQ ? { mode: 'float' } : undefined);
         }
         return;
       }
@@ -1444,17 +1654,20 @@
       }
     }, true);
 
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('resize', () => {
-        if (!pinState.pinned || pinState.mode !== 'split') return;
-        if (resizeTimer) clearTimeout(resizeTimer);
-        resizeTimer = setTimeout(() => {
-          resizeTimer = 0;
+    // 跨过宽屏分栏断点时刷新图钉面板（与 plus.css 的 1120px 媒体查询同源）
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        const splitMq = window.matchMedia(`(min-width: ${SPLIT_MIN_WIDTH}px)`);
+        const onSplitChange = () => {
           if (pinState.pinned && pinState.mode === 'split') renderPinDock();
-        }, 120);
-      });
+        };
+        if (typeof splitMq.addEventListener === 'function') splitMq.addEventListener('change', onSplitChange);
+        else if (typeof splitMq.addListener === 'function') splitMq.addListener(onSplitChange);
+      } catch (_) {}
     }
   }
+
+  loadImagePrefs();
 
   return {
     IMAGE_MARKER_SRC,
@@ -1462,6 +1675,9 @@
     formatMarker,
     isSafeMarkerId,
     compactDuplicateInlineImages,
+    panBoundsForLayout,
+    loadImagePrefs,
+    saveImagePrefs,
     hasImageMarker,
     extractImageMarkers,
     collectImageTokenRanges,

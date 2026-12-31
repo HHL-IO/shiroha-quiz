@@ -1238,6 +1238,24 @@ body.exam-focus .exam-head-actions {
   opacity: 1;
   transform: translateY(0);
 }
+/* 触屏设备没有 hover：工具条常显并移到图下方，避免点不到「固定对照」或被右上角遮挡图片内容 */
+@media (hover: none), (pointer: coarse) {
+  .plus-img-toolbar {
+    position: static;
+    opacity: 1;
+    transform: none;
+    justify-content: flex-end;
+    margin-top: 6px;
+    padding: 0;
+    background: transparent;
+    backdrop-filter: none;
+  }
+  .plus-img-btn {
+    border-color: var(--plus-code-border);
+    background: var(--plus-surface-soft);
+    color: var(--plus-code-fg);
+  }
+}
 .plus-img-btn {
   appearance: none;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -1534,9 +1552,16 @@ dialog.plus-img-lightbox::backdrop {
 .plus-pin-body {
   padding: 8px;
   max-height: 36vh;
-  overflow: auto;
+  overflow: hidden;
   text-align: center;
   background: var(--plus-surface);
+  touch-action: none;
+}
+.plus-pin-body.is-pannable {
+  cursor: grab;
+}
+.plus-pin-body.is-pannable:active {
+  cursor: grabbing;
 }
 .plus-img-pin-dock.is-float .plus-pin-body {
   flex: 1 1 auto;
@@ -1560,6 +1585,8 @@ dialog.plus-img-lightbox::backdrop {
   height: auto;
   margin: 0 auto;
   border-radius: 6px;
+  transform-origin: center center;
+  will-change: transform;
 }
 .plus-pin-img.is-fit {
   max-width: 100%;
@@ -1569,7 +1596,8 @@ dialog.plus-img-lightbox::backdrop {
   object-fit: contain;
 }
 
-/* Wide-screen Split View (Left Diagram / Right Question & Blanks) */
+/* Wide-screen Split View (Left Diagram / Right Question & Blanks)
+   断点 1120px 与 plus-image.js 的 SPLIT_MIN_WIDTH 保持一致，改动时两处同步 */
 @media (min-width: 1120px) {
   body.practice-focus.plus-img-split-body .main {
     padding: 0 !important;

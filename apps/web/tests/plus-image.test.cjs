@@ -374,20 +374,38 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     assert.equal(stage.style.transform, 'translate(0px, 0px) scale(1)');
     assert.equal(img.style.transform, '', 'inner <img> must not carry its own zoom transform');
 
-    // Wheel zoom up: plate (stage) scales together with the image
+    const click = (target) => dialog.emit('click', { target: { closest: sel => (sel === '[data-lb]' ? target : null) } });
+    const inBtn = btn('in');
+    const outBtn = btn('out');
+
+    // Wheel zoom up: continuous zoom, plate (stage) scales together with the image
     viewport.emit('wheel', { deltaY: -120, preventDefault() {} });
-    assert.ok(/scale\(1\.25\)/.test(stage.style.transform), `stage should carry zoom, got: ${stage.style.transform}`);
+    const zoomIn = parseFloat(/scale\(([\d.]+)\)/.exec(stage.style.transform)[1]);
+    assert.ok(zoomIn > 1.1 && zoomIn < 1.5, `wheel zoom should be continuous, got: ${stage.style.transform}`);
     assert.equal(img.style.transform, '');
-    assert.equal(zoomEl.textContent, '125%');
+    assert.equal(zoomEl.textContent, `${Math.round(zoomIn * 100)}%`);
     assert.ok(stage.classList.contains('is-white-plate'), 'white plate stays on the scaled stage');
+
+    // Ctrl+wheel (trackpad pinch) uses finer steps than a plain mouse wheel
+    viewport.emit('wheel', { deltaY: -10, ctrlKey: true, preventDefault() {} });
+    const zoomPinch = parseFloat(/scale\(([\d.]+)\)/.exec(stage.style.transform)[1]);
+    assert.ok(zoomPinch > zoomIn && zoomPinch < zoomIn * 1.1, `ctrl+wheel pinch should be fine-grained, got ${zoomIn} -> ${zoomPinch}`);
 
     // Wheel zoom down below fit
     viewport.emit('wheel', { deltaY: 120, preventDefault() {} });
-    assert.ok(/scale\(1\)/.test(stage.style.transform));
     viewport.emit('wheel', { deltaY: 120, preventDefault() {} });
-    assert.ok(/scale\(0\.75\)/.test(stage.style.transform), `plate and image shrink together, got: ${stage.style.transform}`);
+    const zoomOut = parseFloat(/scale\(([\d.]+)\)/.exec(stage.style.transform)[1]);
+    assert.ok(zoomOut < 1, `plate and image shrink together, got: ${stage.style.transform}`);
 
-    const click = (target) => dialog.emit('click', { target: { closest: sel => (sel === '[data-lb]' ? target : null) } });
+    // Button step zoom is exact +/-25% and stays on the plate
+    click(fitBtn);
+    click(inBtn);
+    assert.ok(/scale\(1\.25\)/.test(stage.style.transform), `+ button should step to 125%, got: ${stage.style.transform}`);
+    click(outBtn);
+    assert.ok(/scale\(1\)/.test(stage.style.transform), `- button back to 100%, got: ${stage.style.transform}`);
+    click(outBtn);
+    assert.ok(/scale\(0\.75\)/.test(stage.style.transform), `- button should step to 75%, got: ${stage.style.transform}`);
+    click(fitBtn);
 
     // Plate toggle swaps background on the same scaled element
     click(plateBtn);
@@ -405,10 +423,12 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     assert.equal(stage.classList.contains('is-natural'), false);
     assert.equal(zoomEl.textContent, '100%');
 
-    // Invert still applies only as a filter on the image
+    // Invert still applies only as a filter on the image; toggle back so shared pinState stays clean
     click(map['[data-lb="invert"]']);
     assert.ok(stage.classList.contains('is-inverted'));
     assert.ok(!img.classList.contains('is-inverted'));
+    click(map['[data-lb="invert"]']);
+    assert.equal(stage.classList.contains('is-inverted'), false);
 
     dialog.close();
     assert.equal(dialog.removed, true);
@@ -507,5 +527,145 @@ assert.ok(!slimAgain.question.includes('data:image/'), 're-normalizing stays sin
 assert.equal(slimAgain.images.length, 1);
 const slimAgainHtml = api.questionHtml(slimAgain, false, 0, null);
 assert.equal((slimAgainHtml.match(/data-plus-img-id="img_0001"/g) || []).length, 1, 're-normalized stem still renders the image once');
+
+// 13. Pan bounds + persisted image prefs
+assert.deepEqual(imgMod.panBoundsForLayout(1000, 800, 1000, 800, 1), { maxX: 16, maxY: 16 });
+assert.deepEqual(imgMod.panBoundsForLayout(1000, 800, 1000, 800, 2), { maxX: 516, maxY: 416 });
+assert.equal(imgMod.panBoundsForLayout(0, 0, 0, 0, 2).maxX, Infinity, 'missing measurements must not constrain panning');
+
+(function testImagePrefsPersistence() {
+  const prevStorage = globalThis.localStorage;
+  const store = {};
+  globalThis.localStorage = {
+    getItem: k => (Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null),
+    setItem: (k, v) => { store[k] = String(v); },
+    removeItem: k => { delete store[k]; }
+  };
+  try {
+    imgMod.saveImagePrefs();
+    const saved = JSON.parse(store['shiroha_plus_image_prefs_v1'] || '{}');
+    assert.equal(typeof saved.whitePlate, 'boolean');
+    assert.equal(typeof saved.inverted, 'boolean');
+    assert.ok(['sticky', 'float', 'split'].includes(saved.mode), `mode pref must be persisted, got: ${saved.mode}`);
+    imgMod.loadImagePrefs();
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+})();
+
+// 14. Pin dock: zoom / invert / plate update in place without rebuilding the DOM
+(function testPinDockIncrementalUpdate() {
+  function makeClassList(initial) {
+    const set = new Set(initial || []);
+    return {
+      add: n => set.add(n),
+      remove: n => set.delete(n),
+      contains: n => set.has(n),
+      toggle: (n, force) => {
+        const on = force === undefined ? !set.has(n) : !!force;
+        if (on) set.add(n); else set.delete(n);
+        return on;
+      }
+    };
+  }
+  function makeEl(tag, classes, attrs) {
+    return {
+      tagName: String(tag).toUpperCase(),
+      style: {},
+      className: '',
+      textContent: '',
+      innerHTML: '',
+      hidden: false,
+      attrs: Object.assign({}, attrs || {}),
+      listeners: {},
+      classList: makeClassList(classes),
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      emit(type, event) { (this.listeners[type] || []).forEach(fn => fn(event)); },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; },
+      appendChild() {},
+      remove() { this.removed = true; }
+    };
+  }
+  const pinBtn = (act) => makeEl('button', ['plus-pin-btn'], { 'data-pin': act });
+  const bodyEl = makeEl('div', ['plus-pin-body', 'is-white-plate']);
+  const imgEl = makeEl('img', ['plus-pin-img', 'is-fit']);
+  const zoomEl = makeEl('span', ['plus-pin-zoom']);
+  const counterEl = makeEl('span', ['plus-pin-counter']);
+  const invertBtn = pinBtn('invert');
+  const plateBtn = pinBtn('plate');
+  const collapseBtn = pinBtn('collapse');
+  const btnMap = {
+    '[data-pin="invert"]': invertBtn,
+    '[data-pin="plate"]': plateBtn,
+    '[data-pin="collapse"]': collapseBtn,
+    '[data-pin="prev"]': pinBtn('prev'),
+    '[data-pin="next"]': pinBtn('next')
+  };
+
+  let created = 0;
+  const mount = { innerHTML: '', children: [], appendChild(child) { child.isConnected = true; this.children.push(child); } };
+  const dock = makeEl('div', []);
+  dock.querySelector = sel => {
+    if (sel === '.plus-pin-head') return makeEl('div', ['plus-pin-head']);
+    if (sel === '.plus-pin-body') return bodyEl;
+    if (sel === '.plus-pin-img') return imgEl;
+    if (sel === '.plus-pin-zoom') return zoomEl;
+    if (sel === '.plus-pin-counter') return counterEl;
+    return btnMap[sel] || null;
+  };
+
+  const card = makeEl('section', ['practice-card']);
+  const body = makeEl('body', []);
+  const prevDocument = globalThis.document;
+  globalThis.document = {
+    body,
+    getElementById: id => (id === 'plus-img-pin-mount' ? mount : id === 'practice-card' ? card : null),
+    querySelector: () => null,
+    createElement: tag => {
+      if (String(tag).toLowerCase() === 'div') { created += 1; return dock; }
+      return makeEl(tag);
+    }
+  };
+
+  try {
+    const opened = imgMod.openPinDock(null, [{ src: PNG_A, alt: '流程图' }], 0);
+    assert.equal(opened, true);
+    assert.equal(created, 1, 'pin dock builds one DOM node');
+    assert.equal(imgEl.src, PNG_A);
+    assert.equal(zoomEl.textContent, '100%');
+
+    const click = (act) => dock.emit('click', { target: { closest: () => pinBtn(act) } });
+
+    click('in');
+    assert.equal(created, 1, 'zoom must NOT rebuild the dock DOM');
+    assert.equal(zoomEl.textContent, '125%');
+    assert.ok(imgEl.style.transform.includes('scale(1.25)'), `pin image should scale via transform, got: ${imgEl.style.transform}`);
+    click('in');
+    assert.equal(zoomEl.textContent, '150%');
+
+    click('plate');
+    assert.equal(created, 1);
+    assert.equal(bodyEl.classList.contains('is-white-plate'), false);
+    assert.equal(plateBtn.textContent, '深底');
+
+    click('invert');
+    assert.equal(created, 1);
+    assert.equal(bodyEl.classList.contains('is-inverted'), true);
+    assert.equal(invertBtn.classList.contains('is-active'), true);
+
+    click('collapse');
+    assert.equal(created, 1);
+    assert.equal(dock.classList.contains('is-collapsed'), true);
+    assert.equal(collapseBtn.textContent, '展开');
+
+    click('close');
+    assert.equal(mount.innerHTML, '');
+  } finally {
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+})();
 
 console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter, PTA E-R table blanks & demo bank passed');
