@@ -236,9 +236,15 @@
       return `<figure class="question-media question-rich-media"><img class="question-image" src="${escHtml(src)}" alt="${escHtml(alt)}" loading="lazy"></figure>`;
     }
     const idAttr = id ? ` data-plus-img-id="${escHtml(id)}"` : '';
+    // 有原始像素宽高时输出 width/height，浏览器可提前确定纵横比，减少图片解码后的布局跳动
+    const widthPx = Number(img && img.width);
+    const heightPx = Number(img && img.height);
+    const sizeAttrs = (Number.isFinite(widthPx) && widthPx > 0 && Number.isFinite(heightPx) && heightPx > 0)
+      ? ` width="${Math.round(widthPx)}" height="${Math.round(heightPx)}"`
+      : '';
     return `<figure class="question-media question-rich-media plus-img-figure"${idAttr} data-plus-img-alt="${escHtml(alt)}">` +
       `<div class="plus-img-stage">` +
-      `<img class="question-image" src="${escHtml(src)}" alt="${escHtml(alt)}" loading="lazy" data-plus-zoomable="1">` +
+      `<img class="question-image" src="${escHtml(src)}" alt="${escHtml(alt)}"${sizeAttrs} loading="lazy" decoding="async" tabindex="0" role="button" aria-label="${escHtml('放大查看：' + alt)}" data-plus-zoomable="1">` +
       `</div>` +
       `<div class="plus-img-toolbar" aria-label="图片操作">` +
       `<button type="button" class="plus-img-btn" data-plus-img-action="pin" title="固定对照看图（边看图边作答）">固定对照</button>` +
@@ -618,7 +624,7 @@
       `<div class="plus-lb-title-wrap"><b class="plus-lb-title"></b><span class="plus-lb-counter"></span></div>` +
       `<div class="plus-lb-actions">` +
       `<button type="button" class="plus-lb-btn" data-lb="out" title="缩小 (-)">−</button>` +
-      `<span class="plus-lb-zoom">100%</span>` +
+      `<span class="plus-lb-zoom" aria-live="polite">100%</span>` +
       `<button type="button" class="plus-lb-btn" data-lb="in" title="放大 (+)">+</button>` +
       `<button type="button" class="plus-lb-btn" data-lb="fit" title="适应窗口 (0)">适应</button>` +
       `<button type="button" class="plus-lb-btn" data-lb="one" title="原始 1:1 尺寸">1:1</button>` +
@@ -661,6 +667,8 @@
       plateBtn.textContent = whitePlate ? '白底' : '深底';
       plateBtn.classList.toggle('is-active', whitePlate);
       invertBtn.classList.toggle('is-active', inverted);
+      if (typeof plateBtn.setAttribute === 'function') plateBtn.setAttribute('aria-pressed', String(!!whitePlate));
+      if (typeof invertBtn.setAttribute === 'function') invertBtn.setAttribute('aria-pressed', String(!!inverted));
       stageEl.classList.toggle('is-draggable', zoom > 1.01 || !fitMode);
     };
 
@@ -857,9 +865,17 @@
       }
     });
 
+    const previousFocus = typeof document !== 'undefined' && document.activeElement && typeof document.activeElement.focus === 'function'
+      ? document.activeElement
+      : null;
+
     dialog.addEventListener('close', () => {
       if (activeLightbox === dialog) activeLightbox = null;
       dialog.remove();
+      // 关闭灯箱后把键盘焦点还给触发它的元素（通常是被点开的那张图）
+      if (previousFocus && previousFocus.isConnected !== false) {
+        try { previousFocus.focus(); } catch (_) {}
+      }
     });
 
     renderItem();
@@ -986,13 +1002,16 @@
     if (refs.nextBtn) refs.nextBtn.hidden = !multi;
     if (refs.zoomEl) refs.zoomEl.textContent = `${Math.round(pinState.zoom * 100)}%`;
     if (refs.invertBtn) refs.invertBtn.classList.toggle('is-active', !!pinState.inverted);
+    if (refs.invertBtn && typeof refs.invertBtn.setAttribute === 'function') refs.invertBtn.setAttribute('aria-pressed', String(!!pinState.inverted));
     if (refs.plateBtn) {
       refs.plateBtn.classList.toggle('is-active', !!pinState.whitePlate);
       refs.plateBtn.textContent = pinState.whitePlate ? '白底' : '深底';
+      if (typeof refs.plateBtn.setAttribute === 'function') refs.plateBtn.setAttribute('aria-pressed', String(!!pinState.whitePlate));
     }
     if (refs.collapseBtn) {
       refs.collapseBtn.textContent = pinState.collapsed ? '展开' : '收起';
       refs.collapseBtn.title = pinState.collapsed ? '展开' : '收起';
+      if (typeof refs.collapseBtn.setAttribute === 'function') refs.collapseBtn.setAttribute('aria-expanded', String(!pinState.collapsed));
     }
     if (refs.bodyEl) {
       refs.bodyEl.classList.toggle('is-white-plate', !!pinState.whitePlate);
@@ -1058,17 +1077,17 @@
       `<div class="plus-pin-head">` +
       `<div class="plus-pin-meta"><b>对照看图</b><span class="plus-pin-counter"></span></div>` +
       `<div class="plus-pin-actions">` +
-      `<button type="button" class="plus-pin-btn" data-pin="prev" title="上一张">‹</button>` +
-      `<button type="button" class="plus-pin-btn" data-pin="next" title="下一张">›</button>` +
-      `<button type="button" class="plus-pin-btn" data-pin="out" title="缩小">−</button>` +
-      `<span class="plus-pin-zoom">100%</span>` +
-      `<button type="button" class="plus-pin-btn" data-pin="in" title="放大">+</button>` +
-      `<button type="button" class="plus-pin-btn" data-pin="invert" title="反色护眼">反色</button>` +
-      `<button type="button" class="plus-pin-btn" data-pin="plate" title="切换白底/深底托盘">白底</button>` +
-      `<button type="button" class="plus-pin-btn" data-pin="zoom" title="全屏放大">全屏</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="prev" title="上一张" aria-label="上一张">‹</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="next" title="下一张" aria-label="下一张">›</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="out" title="缩小" aria-label="缩小">−</button>` +
+      `<span class="plus-pin-zoom" aria-live="polite">100%</span>` +
+      `<button type="button" class="plus-pin-btn" data-pin="in" title="放大" aria-label="放大">+</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="invert" title="反色护眼" aria-pressed="false">反色</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="plate" title="切换白底/深底托盘" aria-pressed="true">白底</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="zoom" title="全屏放大" aria-label="全屏放大">全屏</button>` +
       modeButtons.join('') +
-      `<button type="button" class="plus-pin-btn" data-pin="collapse" title="收起">收起</button>` +
-      `<button type="button" class="plus-pin-btn is-close" data-pin="close" title="关闭对照">×</button>` +
+      `<button type="button" class="plus-pin-btn" data-pin="collapse" title="收起" aria-expanded="false">收起</button>` +
+      `<button type="button" class="plus-pin-btn is-close" data-pin="close" title="关闭对照" aria-label="关闭对照">×</button>` +
       `</div>` +
       `</div>` +
       `<div class="plus-pin-body"><img class="plus-pin-img is-fit" alt="" draggable="false"></div>`;
@@ -1527,18 +1546,6 @@
     return `${(n / (1024 * 1024)).toFixed(2)} MB`;
   }
 
-  function estimateDataUriBytesInString(str) {
-    const s = String(str || '');
-    if (!s.includes('data:image/')) return 0;
-    let total = 0;
-    const re = /data:image\/[^;,\s)]+;base64,[A-Za-z0-9+/=\r\n]+/gi;
-    let m;
-    while ((m = re.exec(s))) {
-      total += m[0].length * 2;
-    }
-    return total;
-  }
-
   function measureStorageUsage(storage, stateObj, quotaBytes) {
     const quota = Math.max(1, Number(quotaBytes) || (5 * 1024 * 1024));
     let usedBytes = 0;
@@ -1556,6 +1563,19 @@
     let imageBytes = 0;
     try {
       const seenSrcs = new Set();
+      const dataUriRe = /data:image\/[^;,\s)]+;base64,[A-Za-z0-9+/=\r\n]+/gi;
+      // 同一张图可能同时出现在 images、题干、解析与多个选项里：统一按源去重，避免重复计入占用
+      const addDataUrisIn = val => {
+        const s = String(val || '');
+        if (!s.includes('data:image/')) return;
+        dataUriRe.lastIndex = 0;
+        let m;
+        while ((m = dataUriRe.exec(s))) {
+          if (seenSrcs.has(m[0])) continue;
+          seenSrcs.add(m[0]);
+          imageBytes += m[0].length * 2;
+        }
+      };
       const banks = stateObj && Array.isArray(stateObj.banks) ? stateObj.banks : [];
       banks.forEach(bank => {
         const qs = bank && Array.isArray(bank.questions) ? bank.questions : [];
@@ -1570,23 +1590,9 @@
               }
             });
           }
-          ['question', 'analysis'].forEach(field => {
-            const val = String(q[field] || '');
-            if (val.includes('data:image/')) {
-              const re = /data:image\/[^;,\s)]+;base64,[A-Za-z0-9+/=\r\n]+/gi;
-              let m;
-              while ((m = re.exec(val))) {
-                if (!seenSrcs.has(m[0])) {
-                  seenSrcs.add(m[0]);
-                  imageBytes += m[0].length * 2;
-                }
-              }
-            }
-          });
+          ['question', 'analysis'].forEach(field => addDataUrisIn(q[field]));
           if (Array.isArray(q.options)) {
-            q.options.forEach(opt => {
-              imageBytes += estimateDataUriBytesInString(opt && opt.text);
-            });
+            q.options.forEach(opt => addDataUrisIn(opt && opt.text));
           }
         });
       });
@@ -1648,6 +1654,19 @@
 
       const img = target.closest('img.question-image');
       if (img && !img.closest('.choice-media') && !img.closest('.plus-img-lightbox')) {
+        event.preventDefault();
+        event.stopPropagation();
+        openLightbox(img);
+      }
+    }, true);
+
+    // 键盘可达：Tab 聚焦到带 data-plus-zoomable 的题图后，按 Enter/Space 打开灯箱
+    document.addEventListener('keydown', event => {
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      const img = target.closest('img.question-image[data-plus-zoomable]');
+      if (!img || img.closest('.choice-media') || img.closest('.plus-img-lightbox')) return;
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
         event.preventDefault();
         event.stopPropagation();
         openLightbox(img);

@@ -57,6 +57,15 @@ assert.ok(remaining.includes('img_0002'), 'unreferenced structured image must st
 const optHtml = imgMod.renderFigureHtml({ id: 'opt1', src: PNG_A, alt: '选项图' }, { mode: 'option' });
 assert.equal(optHtml, `<figure class="question-media question-rich-media"><img class="question-image" src="${PNG_A}" alt="选项图" loading="lazy"></figure>`);
 
+// 3b. Question figure markup: intrinsic size + async decode + keyboard focusability (option mode stays legacy)
+const sizedFig = imgMod.renderFigureHtml({ id: 'img_9', src: PNG_A, alt: '流程图', width: 320, height: 200 });
+assert.ok(sizedFig.includes('width="320" height="200"'), 'figure should expose intrinsic size to stabilise layout');
+assert.ok(sizedFig.includes('decoding="async"'));
+assert.ok(sizedFig.includes('tabindex="0"') && sizedFig.includes('role="button"'));
+assert.ok(sizedFig.includes('aria-label="放大查看：流程图"'));
+const unsizedFig = imgMod.renderFigureHtml({ id: 'img_9', src: PNG_A, alt: '流程图' });
+assert.ok(!unsizedFig.includes('width="'), 'missing dimensions must not emit bogus width/height');
+
 // 4. Draft paste image binding
 const draftMap = new Map([
   ['img_0001', { id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'paste1.png' }],
@@ -267,6 +276,15 @@ assert.ok(imgMod.renderStorageMeterHtml(meterWarn).includes('空间占用偏高'
 const meterDanger = imgMod.measureStorageUsage(mockStorage, { banks: [] }, 2100);
 assert.equal(meterDanger.level, 'danger');
 assert.ok(imgMod.renderStorageMeterHtml(meterDanger).includes('空间即将用尽'));
+// The same data URI referenced from images, stem and two options must only be counted once
+const dupImageQ = {
+  question: `看图 ${PNG_A}`,
+  analysis: '',
+  options: [{ text: `![A](${PNG_A})` }, { text: `![B](${PNG_A})` }],
+  images: [{ dataUrl: PNG_A }]
+};
+const dupMeter = imgMod.measureStorageUsage({ length: 0, key: () => null, getItem: () => null }, { banks: [{ questions: [dupImageQ] }] }, 1000000);
+assert.equal(dupMeter.imageBytes, PNG_A.length * 2, 'duplicate data URIs across fields must be counted once');
 
 // 9. Built-in demo bank integrity (plus-image-demo.json)
 const demoPath = path.join(__dirname, '..', 'data', 'plus-demo', 'plus-image-demo.json');
@@ -364,8 +382,10 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
   dialog.close = function () { this.open = false; this.emit('close', {}); };
 
   const prevDocument = globalThis.document;
+  const prevFocus = { isConnected: true, focused: false, focus() { this.focused = true; } };
   globalThis.document = {
     body: makeEl('body'),
+    activeElement: prevFocus,
     createElement: tag => (String(tag).toLowerCase() === 'dialog' ? dialog : makeEl(tag))
   };
   try {
@@ -373,6 +393,8 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     assert.ok(opened, 'lightbox dialog should open');
     assert.equal(stage.style.transform, 'translate(0px, 0px) scale(1)');
     assert.equal(img.style.transform, '', 'inner <img> must not carry its own zoom transform');
+    assert.equal(plateBtn.attrs['aria-pressed'], 'true', 'white-plate toggle must expose aria-pressed');
+    assert.equal(map['[data-lb="invert"]'].attrs['aria-pressed'], 'false');
 
     const click = (target) => dialog.emit('click', { target: { closest: sel => (sel === '[data-lb]' ? target : null) } });
     const inBtn = btn('in');
@@ -410,8 +432,10 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
     // Plate toggle swaps background on the same scaled element
     click(plateBtn);
     assert.equal(stage.classList.contains('is-white-plate'), false);
+    assert.equal(plateBtn.attrs['aria-pressed'], 'false');
     click(plateBtn);
     assert.equal(stage.classList.contains('is-white-plate'), true);
+    assert.equal(plateBtn.attrs['aria-pressed'], 'true');
 
     // 1:1 natural size then fit: both the image AND its white plate drop the viewport size cap
     click(oneBtn);
@@ -432,6 +456,7 @@ assert.equal(inlineMod.analyzeInlineBlanks(demoQ5).blankCount, 2);
 
     dialog.close();
     assert.equal(dialog.removed, true);
+    assert.equal(prevFocus.focused, true, 'closing the lightbox should restore focus to the trigger element');
   } finally {
     if (prevDocument === undefined) delete globalThis.document;
     else globalThis.document = prevDocument;
@@ -635,6 +660,9 @@ assert.equal(imgMod.panBoundsForLayout(0, 0, 0, 0, 2).maxX, Infinity, 'missing m
     assert.equal(created, 1, 'pin dock builds one DOM node');
     assert.equal(imgEl.src, PNG_A);
     assert.equal(zoomEl.textContent, '100%');
+    assert.equal(invertBtn.attrs['aria-pressed'], 'false', 'invert toggle must expose aria-pressed');
+    assert.equal(plateBtn.attrs['aria-pressed'], 'true', 'plate toggle must expose aria-pressed');
+    assert.equal(collapseBtn.attrs['aria-expanded'], 'true', 'collapse button must expose aria-expanded');
 
     const click = (act) => dock.emit('click', { target: { closest: () => pinBtn(act) } });
 
@@ -649,16 +677,19 @@ assert.equal(imgMod.panBoundsForLayout(0, 0, 0, 0, 2).maxX, Infinity, 'missing m
     assert.equal(created, 1);
     assert.equal(bodyEl.classList.contains('is-white-plate'), false);
     assert.equal(plateBtn.textContent, '深底');
+    assert.equal(plateBtn.attrs['aria-pressed'], 'false');
 
     click('invert');
     assert.equal(created, 1);
     assert.equal(bodyEl.classList.contains('is-inverted'), true);
     assert.equal(invertBtn.classList.contains('is-active'), true);
+    assert.equal(invertBtn.attrs['aria-pressed'], 'true');
 
     click('collapse');
     assert.equal(created, 1);
     assert.equal(dock.classList.contains('is-collapsed'), true);
     assert.equal(collapseBtn.textContent, '展开');
+    assert.equal(collapseBtn.attrs['aria-expanded'], 'false');
 
     click('close');
     assert.equal(mount.innerHTML, '');

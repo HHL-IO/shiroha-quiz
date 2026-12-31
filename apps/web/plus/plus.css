@@ -1185,7 +1185,7 @@ body.exam-focus .exam-head-actions {
    ===================================================================== */
 .plus-img-figure {
   position: relative;
-  margin: 12px 0;
+  margin: 18px 0 12px;
   padding: 6px;
   border: 1px solid var(--plus-code-border);
   border-radius: 16px;
@@ -1211,6 +1211,10 @@ body.exam-focus .exam-head-actions {
   cursor: zoom-in;
   object-fit: contain;
 }
+.plus-img-stage img.question-image:focus-visible {
+  outline: 2px solid var(--study-color, #2563eb);
+  outline-offset: 2px;
+}
 .plus-img-figure.is-inverted .plus-img-stage {
   background: #0f172a;
 }
@@ -1219,7 +1223,7 @@ body.exam-focus .exam-head-actions {
 }
 .plus-img-toolbar {
   position: absolute;
-  top: 16px;
+  top: -14px;
   right: 16px;
   display: flex;
   align-items: center;
@@ -1297,6 +1301,7 @@ body.exam-focus .exam-head-actions {
 dialog.plus-img-lightbox {
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   max-width: none;
   max-height: none;
   margin: 0;
