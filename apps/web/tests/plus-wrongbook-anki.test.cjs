@@ -94,4 +94,37 @@ assert.ok(mdHtml.includes('plus-tok-ann'));
 assert.ok(mdHtml.includes('is-lightweight'));
 assert.ok(mdHtml.includes(';   <span class="plus-tok-cmt">// keep</span>'));
 
+// 4. Wrongbook bank summary cards
+const nowTs = Date.parse('2026-12-31T02:00:00.000Z');
+const demoBanks = [
+  { id: 'b1', name: 'Java 基础' },
+  { id: 'b2', name: '数据库原理' },
+  { id: 'b3', name: '无错题库' }
+];
+const demoMap = new Map([
+  ['b1', [
+    { id: 'q1', status: '未掌握', nextReviewAt: '2026-12-30T00:00:00.000Z' },
+    { id: 'q2', status: '已掌握', nextReviewAt: '2027-01-10T00:00:00.000Z' }
+  ]],
+  ['b2', [
+    { id: 'q3', status: '未掌握', nextReviewAt: '2026-12-31T00:00:00.000Z' },
+    { id: 'q4', status: '复习中', nextReviewAt: '2027-01-02T00:00:00.000Z' }
+  ]],
+  ['b3', []]
+]);
+const wbSummary = wb.summarizeBankWrongCards(demoBanks, bid => demoMap.get(bid) || [], nowTs);
+assert.equal(wbSummary.cards.length, 2);
+assert.equal(wbSummary.cards[0].bankId, 'b2'); // 2 active > 1 active
+assert.equal(wbSummary.all.active, 3);
+assert.equal(wbSummary.all.mastered, 1);
+assert.equal(wbSummary.all.dueCount, 2);
+assert.equal(wbSummary.all.masteryPercent, 25);
+
+const wbHtml = wb.renderBankWrongCardsHtml(wbSummary, 'bank:b1');
+assert.ok(wbHtml.includes('data-plus-wb-range="all"'));
+assert.ok(wbHtml.includes('data-plus-wb-range="bank:b1"'));
+assert.ok(wbHtml.includes('plus-wb-bank-card is-selected'));
+assert.ok(wbHtml.includes('到期 1'));
+assert.ok(wbHtml.includes('data-plus-wb-practice-bank="b2"'));
+
 console.log('Plus wrongbook, Anki flashcard & app.js VM integration tests passed');

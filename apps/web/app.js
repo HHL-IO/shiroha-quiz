@@ -11308,7 +11308,26 @@ function renderPracticeQuestion(done=false){
     setPracticeAnswerStateV26(key,st);
   }
   focusStudy(practice,st.answered||st.revealed?null:key);
-  $('#practice-card').innerHTML=`<div class="practice-focus-head"><b>${esc(groupTitle)}</b><span>${position}</span><div class="practice-tools-v26"><button class="ghost mini-btn" id="p-favorite">${fav?'取消收藏':'收藏题目'}</button><button class="ghost mini-btn" id="p-note">记笔记</button><button class="ghost mini-btn" id="p-edit-v120">编辑题目</button><button class="ghost mini-btn" id="p-hotkeys-plus" type="button" title="快捷键速查 (?)">快捷键</button><button class="ghost mini-btn" id="p-save-round">保存退出</button><button class="ghost mini-btn" id="p-exit">结束本轮</button></div></div><div id="plus-focus-type-switcher"></div>${questionHtml(q,false,0,sessionOptionOrder(practice,item),{reciteMask:flashMaskOn,revealed:!!st.flashRevealed})}<div class="actions practice-actions-v44"><button class="ghost" id="p-prev" ${practice.idx===0?'disabled':''}>上一题</button><button class="ghost" id="p-next">${practice.idx>=practice.items.length-1?'完成练习':'下一题'}</button><button class="primary" id="p-submit" ${st.answered||st.revealed?'disabled':''}>提交答案</button><button class="ghost" id="p-reveal" ${st.answered||st.revealed?'disabled':''}>看答案</button>${!practice.recite&&(st.answered||st.revealed||st.pendingGrade)?'<button class="ghost" id="p-undo-plus" type="button" title="回退本题作答 (U)">回退重选</button>':''}</div><div id="p-feedback"></div><div id="p-ai-v613"></div>${renderPracticeNavV26()}<aside class="practice-side-v31">${renderPracticeStatsV30()}</aside>`;
+  const inkEnabled=state.settings.appearance?.ink!==false;
+  const scMod=inkEnabled?plusMod('scratchpad'):null;
+  $('#practice-card').innerHTML=`<div class="practice-focus-head"><b>${esc(groupTitle)}</b><span>${position}</span><div class="practice-tools-v26"><button class="ghost mini-btn" id="p-favorite">${fav?'取消收藏':'收藏题目'}</button><button class="ghost mini-btn" id="p-note">记笔记</button><button class="ghost mini-btn" id="p-edit-v120">编辑题目</button>${scMod?`<button class="ghost mini-btn${scMod.isOpen()?' is-active':''}" id="p-scratchpad-plus" type="button" title="演算草稿纸 (D)" aria-pressed="${scMod.isOpen()}">草稿纸</button>`:''}<button class="ghost mini-btn" id="p-hotkeys-plus" type="button" title="快捷键速查 (?)">快捷键</button><button class="ghost mini-btn" id="p-save-round">保存退出</button><button class="ghost mini-btn" id="p-exit">结束本轮</button></div></div><div id="plus-focus-type-switcher"></div>${questionHtml(q,false,0,sessionOptionOrder(practice,item),{reciteMask:flashMaskOn,revealed:!!st.flashRevealed})}<div id="plus-scratchpad-mount"></div><div class="actions practice-actions-v44"><button class="ghost" id="p-prev" ${practice.idx===0?'disabled':''}>上一题</button><button class="ghost" id="p-next">${practice.idx>=practice.items.length-1?'完成练习':'下一题'}</button><button class="primary" id="p-submit" ${st.answered||st.revealed?'disabled':''}>提交答案</button><button class="ghost" id="p-reveal" ${st.answered||st.revealed?'disabled':''}>看答案</button>${!practice.recite&&(st.answered||st.revealed||st.pendingGrade)?'<button class="ghost" id="p-undo-plus" type="button" title="回退本题作答 (U)">回退重选</button>':''}</div><div id="p-feedback"></div><div id="p-ai-v613"></div>${renderPracticeNavV26()}<aside class="practice-side-v31">${renderPracticeStatsV30()}</aside>`;
+  /* SHIROHA-PLUS-HOOK: mount interactive dot-grid scratchpad when enabled */
+  if(scMod){
+    const scBtn=$('#p-scratchpad-plus'),scHost=$('#plus-scratchpad-mount');
+    const syncSc=()=>{
+      const open=scMod.isOpen();
+      if(scBtn){scBtn.classList.toggle('is-active',open);scBtn.setAttribute('aria-pressed',open?'true':'false')}
+      if(!scHost)return;
+      if(open){
+        const darkMode=document.documentElement.dataset.studyMode==='dark';
+        scMod.mount(scHost,key,{darkMode,onClose:()=>{if(scBtn){scBtn.classList.remove('is-active');scBtn.setAttribute('aria-pressed','false')}}});
+      }else{
+        scHost.innerHTML='';
+      }
+    };
+    if(scBtn)scBtn.onclick=()=>{scMod.toggleOpen();syncSc()};
+    if(scMod.isOpen())syncSc();
+  }
   /* SHIROHA-PLUS-HOOK: top horizontal type switcher inside practice focus */
   mountPlusFocusTypeSwitcher();
   const currentBank=state.banks.find(b=>b.id===bid);
@@ -11413,7 +11432,7 @@ function renderPracticeQuestion(done=false){
 }
 function bindPracticeHotkeysV44(){
   if(window.__shirohaPracticeHotkeysV44Bound)return;window.__shirohaPracticeHotkeysV44Bound=true;
-  document.addEventListener('keydown',e=>{const uxMod=plusMod('ux');if(e.key==='Escape'&&uxMod?.closeShortcutHelp()){e.preventDefault();return}if(!document.body.classList.contains('practice-focus')||!practice?.items?.length||document.querySelector('dialog[open]')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target;const tag=(target&&target.tagName||'').toUpperCase();const type=String(target&&target.type||'').toLowerCase();const editable=target&&(target.isContentEditable||tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&!['radio','checkbox','button','submit'].includes(type)));if(editable||tag==='BUTTON'&&(e.key==='Enter'||e.key===' '))return;if(e.key==='?'||(e.key==='/'&&e.shiftKey)){e.preventDefault();uxMod?.toggleShortcutHelp();return}const q=practiceQuestionV8916(currentPracticeItemV8916());if(!q)return;const clickIfReady=selector=>{const btn=$(selector);if(btn&&!btn.disabled){btn.click();return true}return false};/* SHIROHA-PLUS-HOOK: Anki flashcard & UX hotkeys */const ankiMod=plusMod('anki');if(practice.recite&&ankiMod&&ankiMod.isFlashcardMaskEnabled(state)){if(e.key===' '){if(clickIfReady('#plus-flash-reveal')){e.preventDefault();return}}if(e.key==='1'&&clickIfReady('[data-plus-flash-rate="FORGOT"]')){e.preventDefault();return}if(e.key==='2'&&clickIfReady('[data-plus-flash-rate="HARD"]')){e.preventDefault();return}if(e.key==='3'&&clickIfReady('[data-plus-flash-rate="EASY"]')){e.preventDefault();return}}if(e.key==='ArrowLeft'){e.preventDefault();clickIfReady('#p-prev');return}if(e.key==='ArrowRight'){e.preventDefault();clickIfReady('#p-next');return}if(e.key==='Enter'){e.preventDefault();if(!clickIfReady('#p-submit'))clickIfReady('#p-next');return}const lower=String(e.key||'').toLowerCase();if(lower==='v'){e.preventDefault();clickIfReady('#p-reveal');return}if(lower==='u'){e.preventDefault();clickIfReady('#p-undo-plus');return}if(lower==='f'){e.preventDefault();clickIfReady('#p-favorite');return}if(lower==='n'){e.preventDefault();clickIfReady('#p-note');return}const numeric=String(e.key||'').trim();if(/^[1-8]$/.test(numeric)&&q.type!=='cloze'&&!isTextType(q.type)){const label=$$('#practice-card .option')[Number(numeric)-1];if(label){e.preventDefault();label.click()}}});
+  document.addEventListener('keydown',e=>{const uxMod=plusMod('ux');if(e.key==='Escape'&&uxMod?.closeShortcutHelp()){e.preventDefault();return}if(!document.body.classList.contains('practice-focus')||!practice?.items?.length||document.querySelector('dialog[open]')||e.isComposing||e.ctrlKey||e.metaKey||e.altKey)return;const target=e.target;const tag=(target&&target.tagName||'').toUpperCase();const type=String(target&&target.type||'').toLowerCase();const editable=target&&(target.isContentEditable||tag==='TEXTAREA'||tag==='SELECT'||(tag==='INPUT'&&!['radio','checkbox','button','submit'].includes(type)));if(editable||tag==='BUTTON'&&(e.key==='Enter'||e.key===' '))return;if(e.key==='?'||(e.key==='/'&&e.shiftKey)){e.preventDefault();uxMod?.toggleShortcutHelp();return}const q=practiceQuestionV8916(currentPracticeItemV8916());if(!q)return;const clickIfReady=selector=>{const btn=$(selector);if(btn&&!btn.disabled){btn.click();return true}return false};/* SHIROHA-PLUS-HOOK: Anki flashcard & UX hotkeys */const ankiMod=plusMod('anki');if(practice.recite&&ankiMod&&ankiMod.isFlashcardMaskEnabled(state)){if(e.key===' '){if(clickIfReady('#plus-flash-reveal')){e.preventDefault();return}}if(e.key==='1'&&clickIfReady('[data-plus-flash-rate="FORGOT"]')){e.preventDefault();return}if(e.key==='2'&&clickIfReady('[data-plus-flash-rate="HARD"]')){e.preventDefault();return}if(e.key==='3'&&clickIfReady('[data-plus-flash-rate="EASY"]')){e.preventDefault();return}}if(e.key==='ArrowLeft'){e.preventDefault();clickIfReady('#p-prev');return}if(e.key==='ArrowRight'){e.preventDefault();clickIfReady('#p-next');return}if(e.key==='Enter'){e.preventDefault();if(!clickIfReady('#p-submit'))clickIfReady('#p-next');return}const lower=String(e.key||'').toLowerCase();if(lower==='v'){e.preventDefault();clickIfReady('#p-reveal');return}if(lower==='u'){e.preventDefault();clickIfReady('#p-undo-plus');return}if(lower==='f'){e.preventDefault();clickIfReady('#p-favorite');return}if(lower==='n'){e.preventDefault();clickIfReady('#p-note');return}if(lower==='d'){e.preventDefault();clickIfReady('#p-scratchpad-plus');return}const numeric=String(e.key||'').trim();if(/^[1-8]$/.test(numeric)&&q.type!=='cloze'&&!isTextType(q.type)){const label=$$('#practice-card .option')[Number(numeric)-1];if(label){e.preventDefault();label.click()}}});
 }
 function renderPracticeStatsV30(){if(practice.recite)return reciteStats();const total=(practice.items||[]).length,answered=Number(practice.answered||0),correct=Number(practice.correct||0),wrong=Number(practice.wrong||0),accuracy=answered?Math.round(correct/answered*100):0,remaining=Math.max(0,total-answered);return `<div id="practice-stat-card-v30" class="practice-stat-card-v30"><div class="practice-stat-head-v30"><div><b>本轮统计</b><span>${esc(practice.scopeName||'沉浸练习')}</span></div><button class="rail-hide-btn-v34" data-rail-toggle-v34="practice" type="button" title="隐藏本轮统计">隐藏</button></div><div class="practice-stat-list-v31"><div><span>总题</span><b>${total}</b></div><div><span>已刷</span><b>${answered}</b></div><div><span>正确率</span><b>${accuracy}%</b></div><div><span>错题</span><b>${wrong}</b></div></div><p>正确 ${correct} · 剩余 ${remaining}</p><button class="rail-show-btn-v34" data-rail-toggle-v34="practice" type="button" title="显示本轮统计">统计</button></div>`}
 function refreshPracticeStatsV30(){const box=$('#practice-stat-card-v30');if(box)box.outerHTML=renderPracticeStatsV30();bindFocusRailToggleV34();const nav=$('#practice-nav-v26');if(nav){nav.outerHTML=renderPracticeNavV26();bindPracticeNavV30();bindFocusRailToggleV34()}mountPlusFocusTypeSwitcher()}
@@ -11788,8 +11807,47 @@ function renderWrongBook(){
   const banks=rangeBanks('wrongbook');
   const matches=bookFilter('wrongbook',banks);
   const byId=new Map(banks.map(b=>[b.id,new Map(b.questions.filter(q=>matches(b.id,q)).map(q=>[q.id,q]))]));
-  /* SHIROHA-PLUS-HOOK: wrongbook sorting & reshuffle */
+  /* SHIROHA-PLUS-HOOK: wrongbook bank summary cards */
   const wbMod=plusMod('wrongbook');
+  const wbControls=$('#wrongbook .wrongbook-controls-v60');
+  if(wbMod&&typeof wbMod.summarizeBankWrongCards==='function'&&wbControls){
+    let host=$('#plus-wb-bank-cards');
+    if(!host){
+      host=document.createElement('div');
+      host.id='plus-wb-bank-cards';
+      wbControls.before(host);
+    }
+    const rangeSel=$('#range-wrongbook');
+    const summary=wbMod.summarizeBankWrongCards(state.banks,getWrongEntries);
+    host.innerHTML=wbMod.renderBankWrongCardsHtml(summary,rangeSel?.value||'scope');
+    host.querySelectorAll('[data-plus-wb-range]').forEach(card=>{
+      const selectRange=()=>{
+        if(!rangeSel)return;
+        const val=card.dataset.plusWbRange||'all';
+        rangeSel.value=val;
+        rangeSel.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      card.onclick=event=>{
+        if(event.target.closest('[data-plus-wb-practice-bank]'))return;
+        selectRange();
+      };
+      card.onkeydown=event=>{
+        if(event.key==='Enter'||event.key===' '){event.preventDefault();selectRange()}
+      };
+    });
+    host.querySelectorAll('[data-plus-wb-practice-bank]').forEach(btn=>{
+      btn.onclick=event=>{
+        event.stopPropagation();
+        const bid=btn.dataset.plusWbPracticeBank;
+        if(rangeSel&&bid){
+          rangeSel.value='bank:'+bid;
+          renderWrongBook();
+        }
+        practiceWrongRange();
+      };
+    });
+  }
+  /* SHIROHA-PLUS-HOOK: wrongbook sorting & reshuffle */
   const sortEl=$('#wrong-sort-mode');
   const savedSort=state?.settings?.webStudy?.wrongSortMode;
   if(sortEl&&savedSort&&[...sortEl.options].some(o=>o.value===savedSort)&&!sortEl.dataset.plusRestored){sortEl.value=savedSort;sortEl.dataset.plusRestored='1'}

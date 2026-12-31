@@ -133,6 +133,112 @@
     return { active, total: arr.length };
   }
 
+  function escHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function summarizeBankWrongCards(banks, getWrongEntries, nowTs) {
+    const list = Array.isArray(banks) ? banks : [];
+    const now = Number.isFinite(nowTs) ? nowTs : Date.now();
+    const cards = [];
+    let allActive = 0;
+    let allMastered = 0;
+    let allTotal = 0;
+    let allDue = 0;
+
+    for (let i = 0; i < list.length; i++) {
+      const bank = list[i];
+      if (!bank || !bank.id) continue;
+      const entries = typeof getWrongEntries === 'function' ? (getWrongEntries(bank.id) || []) : [];
+      if (!entries.length) continue;
+      let active = 0;
+      let mastered = 0;
+      let dueCount = 0;
+      for (let j = 0; j < entries.length; j++) {
+        const e = entries[j];
+        if (!e) continue;
+        if (e.status === '已掌握') {
+          mastered++;
+        } else {
+          active++;
+          if (e.nextReviewAt) {
+            const nextMs = Date.parse(String(e.nextReviewAt));
+            if (Number.isFinite(nextMs) && nextMs <= now) dueCount++;
+          }
+        }
+      }
+      const total = active + mastered;
+      if (total === 0) continue;
+      cards.push({
+        bankId: bank.id,
+        bankName: bank.name || '未命名题库',
+        active,
+        mastered,
+        total,
+        dueCount,
+        masteryPercent: Math.round((mastered / total) * 100)
+      });
+      allActive += active;
+      allMastered += mastered;
+      allTotal += total;
+      allDue += dueCount;
+    }
+
+    cards.sort((a, b) => (b.active - a.active) || (b.total - a.total));
+    return {
+      all: {
+        active: allActive,
+        mastered: allMastered,
+        total: allTotal,
+        dueCount: allDue,
+        masteryPercent: allTotal > 0 ? Math.round((allMastered / allTotal) * 100) : 0
+      },
+      cards
+    };
+  }
+
+  function renderBankWrongCardsHtml(summary, currentRangeValue) {
+    if (!summary || !Array.isArray(summary.cards) || !summary.cards.length) return '';
+    const current = String(currentRangeValue || 'all');
+    const items = [];
+
+    if (summary.cards.length >= 2) {
+      const a = summary.all;
+      const selected = current === 'all' || current === 'scope';
+      const dueBadge = a.dueCount > 0 ? `<span class="plus-wb-due-badge">到期 ${a.dueCount}</span>` : '';
+      items.push(
+        `<div class="plus-wb-bank-card is-all${selected ? ' is-selected' : ''}" data-plus-wb-range="all" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}">`
+        + `<div class="plus-wb-card-head"><b>全部错题</b><span class="plus-wb-active-badge">待攻克 ${a.active}</span></div>`
+        + `<div class="plus-wb-card-meta"><span>已掌握 ${a.mastered} / ${a.total}</span>${dueBadge}</div>`
+        + `<div class="plus-wb-bar"><i style="width:${a.masteryPercent}%"></i></div>`
+        + `<div class="plus-wb-card-foot"><small>掌握率 ${a.masteryPercent}%</small><span class="plus-wb-range-tag">${selected ? '当前查看' : '切换查看'}</span></div>`
+        + `</div>`
+      );
+    }
+
+    for (let i = 0; i < summary.cards.length; i++) {
+      const c = summary.cards[i];
+      const rangeVal = `bank:${c.bankId}`;
+      const selected = current === rangeVal;
+      const dueBadge = c.dueCount > 0 ? `<span class="plus-wb-due-badge">到期 ${c.dueCount}</span>` : '';
+      items.push(
+        `<div class="plus-wb-bank-card${selected ? ' is-selected' : ''}" data-plus-wb-range="${escHtml(rangeVal)}" role="button" tabindex="0" aria-pressed="${selected ? 'true' : 'false'}">`
+        + `<div class="plus-wb-card-head"><b title="${escHtml(c.bankName)}">${escHtml(c.bankName)}</b><span class="plus-wb-active-badge${c.active === 0 ? ' is-clear' : ''}">${c.active === 0 ? '已清空' : '待攻克 ' + c.active}</span></div>`
+        + `<div class="plus-wb-card-meta"><span>已掌握 ${c.mastered} / ${c.total}</span>${dueBadge}</div>`
+        + `<div class="plus-wb-bar"><i style="width:${c.masteryPercent}%"></i></div>`
+        + `<div class="plus-wb-card-foot"><small>掌握率 ${c.masteryPercent}%</small><button type="button" class="plus-wb-practice-btn" data-plus-wb-practice-bank="${escHtml(c.bankId)}"${c.active === 0 ? ' disabled' : ''}>重练本库</button></div>`
+        + `</div>`
+      );
+    }
+
+    return `<div class="plus-wb-bank-grid" aria-label="按题库查看错题">${items.join('')}</div>`;
+  }
+
   return {
     SORT_MODES,
     getSeed,
@@ -140,6 +246,8 @@
     seededShuffle,
     sortWrongEntries,
     orderPracticeWrongItems,
-    countBankWrong
+    countBankWrong,
+    summarizeBankWrongCards,
+    renderBankWrongCardsHtml
   };
 });
