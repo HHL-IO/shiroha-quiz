@@ -78,7 +78,8 @@ const testSource = source.replace(/\ninit\(\);\s*\n\}\)\(\);/, `
 globalThis.api = {
   questionHtml, normalizeQuestion, serializeQuestionForCrossExportV53,
   sameAnswerForQuestion, aiSingleTextV613, aiSingleHasImagesV613, explicitBlankCountV58914,
-  renderQuestionContent, rewriteQuestionMarkdownImagesForNativeZipV611, state
+  renderQuestionContent, rewriteQuestionMarkdownImagesForNativeZipV611,
+  choiceReview, choiceContent, stripQuestionImages, state
 };
 })();`);
 assert.notEqual(source, testSource);
@@ -193,4 +194,78 @@ assert.equal(api.sameAnswerForQuestion(commaQ, ['A，B'], ['A,B']), true);
 assert.equal(inlineMod.evaluateBlank(['A,B'], 'A, B'), true);
 assert.equal(inlineMod.evaluateBlank(['A,B'], 'A，B'), true);
 
-console.log('Plus image markers, PTA E-R table blanks, legacy regression, cross-export & AI sanitization tests passed');
+// 6. Phase 2: Universal rich HTML structure detection & conversion (tables + inputs + inline/external images)
+assert.equal(imgMod.hasRichHtmlStructure('<p><span style="color:red">普通加粗文本</span></p>'), false);
+assert.equal(imgMod.hasRichHtmlStructure('<input type="hidden" value="1"><input type="checkbox">'), false);
+assert.equal(imgMod.hasRichHtmlStructure('<input type="text">'), true);
+assert.equal(imgMod.hasRichHtmlStructure('<table><tr><td>A</td><td>B</td></tr></table>'), true);
+assert.equal(imgMod.hasRichHtmlStructure('<img src="https://example.invalid/fig.png" alt="示意图">'), true);
+
+const richHtml = [
+  '<div><p>请阅读图表并填表：</p>',
+  `<img src="${PNG_A}" alt="内联图">`,
+  '<p>答案：<input type="text" value=""> ，参考：</p>',
+  '<table><tr><th>项目</th><th>值</th></tr><tr><td>A</td><td><input type="text"></td></tr><tr><td>B|C</td><td><img src="https://example.invalid/ext.png" alt="外链图"></td></tr></table>',
+  '<script>alert(1)</script></div>'
+].join('');
+const richRes = imgMod.convertRichHtmlToStructuredText(richHtml, { existingImages: [], existingText: '' });
+assert.equal(richRes.tableCount, 1);
+assert.equal(richRes.inputCount, 2);
+assert.equal(richRes.inlineImages.length, 1);
+assert.equal(richRes.pendingImages.length, 1);
+assert.equal(richRes.inlineImages[0].id, 'img_0001');
+assert.equal(richRes.pendingImages[0].id, 'img_0002');
+assert.ok(richRes.text.includes('[[SHIROHA_IMAGE:img_0001]]'));
+assert.ok(richRes.text.includes('[[SHIROHA_IMAGE:img_0002]]'));
+assert.ok(richRes.text.includes('| 项目 | 值 |'));
+assert.ok(richRes.text.includes('| --- | --- |'));
+assert.ok(richRes.text.includes('| A | ____ |'));
+assert.ok(richRes.text.includes('B\\|C'));
+assert.ok(!richRes.text.includes('alert(1)'));
+
+// 7. Phase 2: Analysis-only image isolation & full-field rendering
+const dualFieldQ = {
+  id: 'dual_img_q',
+  type: 'blank',
+  question: '看题干图作答：\n[[SHIROHA_IMAGE:img_0001]]\n结果是 ____ 。',
+  answer: ['10'],
+  analysis: '详见解析示意图：\n[[SHIROHA_IMAGE:img_0002]]',
+  images: [
+    { id: 'img_0001', dataUrl: PNG_A, localPath: PNG_A, sourceName: 'stem.png', order: 1 },
+    { id: 'img_0002', dataUrl: PNG_B, localPath: PNG_B, sourceName: 'analysis.png', order: 2 }
+  ]
+};
+const normalizedDual = api.normalizeQuestion(dualFieldQ);
+assert.ok(!normalizedDual.question.includes(PNG_B), 'normalizeQuestion must NOT inject analysis-only image into question stem');
+const stemOnlyHtml = api.questionHtml(normalizedDual, false, 0, null);
+assert.ok(stemOnlyHtml.includes('data-plus-img-id="img_0001"'), 'stem image must render in questionHtml');
+assert.ok(!stemOnlyHtml.includes('data-plus-img-id="img_0002"'), 'analysis-only image must NOT leak into question stem');
+assert.ok(!stemOnlyHtml.includes(PNG_B), 'analysis-only dataUrl must NOT appear in question stem HTML');
+const pinList = imgMod.extractQuestionImagesForDisplay(normalizedDual);
+assert.deepEqual(pinList.map(x => x.id), ['img_0001'], 'pin dock must NOT spoil analysis-only images');
+const analysisHtml = api.choiceContent(normalizedDual.analysis, { mode: 'analysis', images: normalizedDual.images });
+assert.ok(analysisHtml.includes('data-plus-img-id="img_0002"'), 'analysis renderer must resolve [[SHIROHA_IMAGE:img_0002]]');
+const reviewHtml = api.choiceReview(normalizedDual);
+assert.ok(reviewHtml.includes('查看解析配图'));
+assert.ok(reviewHtml.includes('data-plus-img-id="img_0002"'));
+assert.equal(api.stripQuestionImages('看图 [[SHIROHA_IMAGE:img_0001]]'), '看图 [图片]');
+
+// 8. Phase 2: Local storage usage meter
+const mockStorage = {
+  _map: new Map([['shiroha_state', 'a'.repeat(1000)]]),
+  get length() { return this._map.size; },
+  key(i) { return [...this._map.keys()][i] ?? null; },
+  getItem(k) { return this._map.get(k) ?? null; }
+};
+const meterOk = imgMod.measureStorageUsage(mockStorage, { banks: [{ questions: [dualFieldQ] }] }, 100000);
+assert.equal(meterOk.level, 'ok');
+assert.ok(meterOk.usedBytes > 2000);
+assert.ok(meterOk.imageBytes > 0);
+const meterWarn = imgMod.measureStorageUsage(mockStorage, { banks: [] }, 2800);
+assert.equal(meterWarn.level, 'warn');
+assert.ok(imgMod.renderStorageMeterHtml(meterWarn).includes('空间占用偏高'));
+const meterDanger = imgMod.measureStorageUsage(mockStorage, { banks: [] }, 2100);
+assert.equal(meterDanger.level, 'danger');
+assert.ok(imgMod.renderStorageMeterHtml(meterDanger).includes('空间即将用尽'));
+
+console.log('Plus image markers, Phase 2 HTML paste, analysis isolation, storage meter & PTA E-R table blanks passed');

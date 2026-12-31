@@ -274,21 +274,61 @@
     return out;
   }
 
+  function collectExcludedImageRefs(questionText, excludeText, lookup) {
+    const excludedIds = new Set();
+    const excludedSrcs = new Set();
+    const exText = String(excludeText || '');
+    if (!exText) return { excludedIds, excludedSrcs };
+    const qText = String(questionText || '');
+    const qIds = new Set();
+    extractImageMarkers(qText).forEach(hit => {
+      qIds.add(hit.id.toLowerCase());
+      const resolved = resolveImage(lookup, hit.id);
+      if (resolved) qIds.add(resolved.id.toLowerCase());
+    });
+    extractImageMarkers(exText).forEach(hit => {
+      const resolved = resolveImage(lookup, hit.id);
+      const idLow = hit.id.toLowerCase();
+      if (qIds.has(idLow)) return;
+      if (resolved && qIds.has(resolved.id.toLowerCase())) return;
+      excludedIds.add(idLow);
+      if (resolved) {
+        excludedIds.add(resolved.id.toLowerCase());
+        if (!qText.includes(resolved.src)) excludedSrcs.add(resolved.src);
+      }
+    });
+    if (lookup && Array.isArray(lookup.list)) {
+      lookup.list.forEach(entry => {
+        if (!entry || !entry.valid) return;
+        if (qIds.has(entry.id.toLowerCase()) || qText.includes(entry.src)) return;
+        if (exText.includes(entry.src)) {
+          excludedIds.add(entry.id.toLowerCase());
+          excludedSrcs.add(entry.src);
+        }
+      });
+    }
+    return { excludedIds, excludedSrcs };
+  }
+
   function renderRemainingStructuredImages(questionText, images, opts) {
     const ctx = ensureRenderContext(opts);
-    const list = ctx._imageLookup && Array.isArray(images) && images === ctx.images
-      ? ctx._imageLookup.list
-      : buildImageLookup(images).list;
+    const lookup = ctx._imageLookup && Array.isArray(images) && images === ctx.images
+      ? ctx._imageLookup
+      : buildImageLookup(images);
+    const list = lookup.list;
     if (!list.length) return '';
     const qText = String(questionText || '');
+    const { excludedIds, excludedSrcs } = collectExcludedImageRefs(qText, ctx.excludeText, lookup);
     const rendered = [];
     list.forEach(entry => {
       if (!entry || !entry.valid) return;
-      if (ctx._renderedIds.has(entry.id) || ctx._renderedIds.has(entry.id.toLowerCase())) return;
+      const idLow = entry.id.toLowerCase();
+      if (ctx._renderedIds.has(entry.id) || ctx._renderedIds.has(idLow)) return;
       if (ctx._renderedSrcs.has(entry.src)) return;
+      if (excludedIds.has(idLow) || excludedSrcs.has(entry.src)) return;
       if (qText && qText.includes(entry.src)) return;
       ctx._renderedIds.add(entry.id);
-      ctx._renderedIds.add(entry.id.toLowerCase());
+      ctx._renderedIds.add(idLow);
       ctx._renderedSrcs.add(entry.src);
       rendered.push(renderFigureHtml(entry, ctx));
     });
@@ -315,7 +355,7 @@
     if (typeof containerOrQuestion.querySelectorAll === 'function') {
       const imgs = containerOrQuestion.querySelectorAll('img.question-image');
       imgs.forEach(img => {
-        if (img.closest && img.closest('.choice-media')) return;
+        if (img.closest && (img.closest('.choice-media') || img.closest('#p-feedback') || img.closest('.feedback'))) return;
         const fig = img.closest ? img.closest('.plus-img-figure') : null;
         push(
           (fig && fig.getAttribute('data-plus-img-id')) || '',
@@ -332,6 +372,7 @@
       const lookup = buildImageLookup(q.images);
       const renderedIds = new Set();
       const qText = String(q.question || '');
+      const { excludedIds, excludedSrcs } = collectExcludedImageRefs(qText, q.analysis, lookup);
       const combinedRe = new RegExp(`(?:${MARKDOWN_IMAGE_SRC})|(?:${IMAGE_MARKER_SRC})`, 'gi');
       let m;
       while ((m = combinedRe.exec(qText))) {
@@ -347,7 +388,8 @@
       }
       lookup.list.forEach(entry => {
         if (!entry.valid) return;
-        if (renderedIds.has(entry.id.toLowerCase())) return;
+        const idLow = entry.id.toLowerCase();
+        if (renderedIds.has(idLow) || excludedIds.has(idLow) || excludedSrcs.has(entry.src)) return;
         push(entry.id, entry.src, entry.alt);
       });
     }
@@ -743,6 +785,27 @@
     return document.getElementById('plus-img-pin-mount');
   }
 
+  function canSplitMode() {
+    if (typeof document === 'undefined' || !document.getElementById) return false;
+    if (!getStickyMount()) return false;
+    if (!document.getElementById('practice-card')) return false;
+    if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth < 1120) {
+      return false;
+    }
+    return true;
+  }
+
+  function syncPracticeSplitClass(active) {
+    if (typeof document === 'undefined' || !document.getElementById) return;
+    const card = document.getElementById('practice-card');
+    if (card && card.classList && typeof card.classList.toggle === 'function') {
+      card.classList.toggle('plus-img-split-active', !!active);
+    }
+    if (document.body && document.body.classList && typeof document.body.classList.toggle === 'function') {
+      document.body.classList.toggle('plus-img-split-body', !!active);
+    }
+  }
+
   function syncPinToolbarButton() {
     if (typeof document === 'undefined' || !document.getElementById) return;
     const btn = document.getElementById('p-pin-img-plus');
@@ -760,6 +823,7 @@
     pinState.collapsed = false;
     const mount = getStickyMount();
     if (mount) mount.innerHTML = '';
+    syncPracticeSplitClass(false);
     removeFloatDock();
     syncPinToolbarButton();
   }
@@ -769,20 +833,42 @@
     const mount = getStickyMount();
     if (!pinState.pinned || !pinState.images.length) {
       if (mount) mount.innerHTML = '';
+      syncPracticeSplitClass(false);
       removeFloatDock();
       syncPinToolbarButton();
       return;
     }
     if (pinState.index < 0 || pinState.index >= pinState.images.length) pinState.index = 0;
     const canSticky = !!mount;
-    const effectiveMode = pinState.mode === 'sticky' && canSticky ? 'sticky' : 'float';
+    const canSplit = canSplitMode();
+    let effectiveMode = 'float';
+    if (pinState.mode === 'split' && canSplit) effectiveMode = 'split';
+    else if (pinState.mode === 'split' && canSticky) effectiveMode = 'sticky';
+    else if (pinState.mode === 'sticky' && canSticky) effectiveMode = 'sticky';
     const cur = pinState.images[pinState.index];
     const multi = pinState.images.length > 1;
+    const isFit = Math.abs(pinState.zoom - 1) < 0.001;
+
+    const modeButtons = [];
+    if (effectiveMode === 'sticky') {
+      if (canSplit) modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-split" title="切换宽屏左图右题分栏">分栏</button>');
+      modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-float" title="切换浮窗模式">浮窗</button>');
+    } else if (effectiveMode === 'split') {
+      modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-sticky" title="切换吸顶模式">吸顶</button>');
+      modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-float" title="切换浮窗模式">浮窗</button>');
+    } else {
+      if (canSticky) modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-sticky" title="切换吸顶模式">吸顶</button>');
+      if (canSplit) modeButtons.push('<button type="button" class="plus-pin-btn" data-pin="mode-split" title="切换宽屏左图右题分栏">分栏</button>');
+    }
 
     const dock = document.createElement('div');
     dock.className = `plus-img-pin-dock is-${effectiveMode}${pinState.collapsed ? ' is-collapsed' : ''}`;
     dock.setAttribute('role', 'region');
     dock.setAttribute('aria-label', '固定看图对照面板');
+
+    const imgAttrs = isFit
+      ? 'class="plus-pin-img is-fit"'
+      : `class="plus-pin-img" style="width:${Math.round(pinState.zoom * 100)}%"`;
 
     dock.innerHTML =
       `<div class="plus-pin-head">` +
@@ -794,13 +880,13 @@
       `<button type="button" class="plus-pin-btn" data-pin="in" title="放大">+</button>` +
       `<button type="button" class="plus-pin-btn${pinState.inverted ? ' is-active' : ''}" data-pin="invert" title="反色护眼">反色</button>` +
       `<button type="button" class="plus-pin-btn" data-pin="zoom" title="全屏放大">全屏</button>` +
-      (canSticky ? `<button type="button" class="plus-pin-btn" data-pin="mode" title="切换吸顶/浮窗">${effectiveMode === 'sticky' ? '浮窗' : '吸顶'}</button>` : '') +
+      modeButtons.join('') +
       `<button type="button" class="plus-pin-btn" data-pin="collapse" title="${pinState.collapsed ? '展开' : '收起'}">${pinState.collapsed ? '展开' : '收起'}</button>` +
       `<button type="button" class="plus-pin-btn is-close" data-pin="close" title="关闭对照">×</button>` +
       `</div>` +
       `</div>` +
       `<div class="plus-pin-body${pinState.whitePlate ? ' is-white-plate' : ''}${pinState.inverted ? ' is-inverted' : ''}">` +
-      `<img class="plus-pin-img" src="${escHtml(cur.src)}" alt="${escHtml(cur.alt || '题目图片')}" style="width:${Math.round(pinState.zoom * 100)}%">` +
+      `<img ${imgAttrs} src="${escHtml(cur.src)}" alt="${escHtml(cur.alt || '题目图片')}">` +
       `</div>`;
 
     dock.addEventListener('click', e => {
@@ -826,8 +912,15 @@
       } else if (act === 'invert') {
         pinState.inverted = !pinState.inverted;
         renderPinDock();
-      } else if (act === 'mode') {
-        pinState.mode = effectiveMode === 'sticky' ? 'float' : 'sticky';
+      } else if (act === 'mode-sticky') {
+        pinState.mode = 'sticky';
+        renderPinDock();
+      } else if (act === 'mode-split') {
+        pinState.mode = 'split';
+        pinState.collapsed = false;
+        renderPinDock();
+      } else if (act === 'mode-float' || act === 'mode') {
+        pinState.mode = act === 'mode-float' ? 'float' : (effectiveMode === 'sticky' ? 'float' : 'sticky');
         renderPinDock();
       } else if (act === 'collapse') {
         pinState.collapsed = !pinState.collapsed;
@@ -838,6 +931,7 @@
     });
 
     if (effectiveMode === 'float') {
+      syncPracticeSplitClass(false);
       if (pinState.floatPos) {
         dock.style.left = `${pinState.floatPos.left}px`;
         dock.style.top = `${pinState.floatPos.top}px`;
@@ -880,6 +974,7 @@
       document.body.appendChild(dock);
     } else {
       removeFloatDock();
+      syncPracticeSplitClass(effectiveMode === 'split');
       mount.innerHTML = '';
       mount.appendChild(dock);
     }
@@ -898,7 +993,7 @@
     pinState.index = Math.max(0, Math.min(list.length - 1, Number(startIndex || 0) || 0));
     pinState.zoom = 1;
     pinState.collapsed = false;
-    if (opts.mode === 'float' || opts.mode === 'sticky') {
+    if (opts.mode === 'float' || opts.mode === 'sticky' || opts.mode === 'split') {
       pinState.mode = opts.mode;
     } else {
       pinState.mode = getStickyMount() ? 'sticky' : 'float';
@@ -922,6 +1017,7 @@
 
   function syncPinForPractice(containerSelector, q) {
     if (!pinState.pinned) {
+      syncPracticeSplitClass(false);
       syncPinToolbarButton();
       return;
     }
@@ -933,6 +1029,7 @@
     if (!images.length) {
       const mount = getStickyMount();
       if (mount) mount.innerHTML = '';
+      syncPracticeSplitClass(false);
       removeFloatDock();
       syncPinToolbarButton();
       return;
@@ -943,6 +1040,333 @@
     renderPinDock();
   }
 
+  /* ---- Universal Rich-Text HTML -> Markdown + [[SHIROHA_IMAGE:id]] ---- */
+  const SKIP_HTML_TAGS = new Set(['script', 'style', 'noscript', 'template', 'svg', 'head', 'meta', 'link']);
+  const BLOCK_HTML_TAGS = new Set(['p', 'div', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'section', 'article', 'blockquote', 'pre', 'header', 'footer', 'figure', 'figcaption', 'ul', 'ol', 'dl', 'dt', 'dd']);
+  const NON_TEXT_INPUT_TYPES = new Set(['hidden', 'checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'color', 'range']);
+  const VOID_HTML_TAGS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
+
+  function decodeHtmlEntities(str) {
+    return String(str || '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&#(\d+);/g, (_, n) => {
+        const code = Number(n);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+        const code = parseInt(hex, 16);
+        return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&amp;/gi, '&');
+  }
+
+  function hasRichHtmlStructure(html) {
+    const raw = String(html || '');
+    if (!raw || !raw.includes('<')) return false;
+    if (/<table\b[^>]*>[\s\S]*?<tr\b/i.test(raw)) return true;
+    if (/<img\b[^>]*\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)/i.test(raw)) return true;
+    const inputRe = /<input\b([^>]*)>/gi;
+    let m;
+    while ((m = inputRe.exec(raw))) {
+      const typeMatch = m[1].match(/\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+      const t = String((typeMatch && (typeMatch[1] || typeMatch[2] || typeMatch[3])) || 'text').toLowerCase();
+      if (!NON_TEXT_INPUT_TYPES.has(t)) return true;
+    }
+    return false;
+  }
+
+  function parseHtmlAttrsFallback(attrStr) {
+    const attrs = {};
+    const re = /([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let m;
+    while ((m = re.exec(String(attrStr || '')))) {
+      const key = m[1].toLowerCase();
+      attrs[key] = decodeHtmlEntities(m[2] != null ? m[2] : (m[3] != null ? m[3] : (m[4] != null ? m[4] : '')));
+    }
+    return attrs;
+  }
+
+  function parseHtmlFallbackTree(html) {
+    const rootNode = { type: 'el', tag: 'body', attrs: {}, children: [] };
+    const stack = [rootNode];
+    const tokenRe = /<!--[\s\S]*?-->|<\/?([A-Za-z][A-Za-z0-9:-]*)([^<>]*?)(\/?)>|([^<]+)/g;
+    let m;
+    while ((m = tokenRe.exec(String(html || '')))) {
+      const top = stack[stack.length - 1];
+      if (m[0].startsWith('<!--')) continue;
+      if (m[4] !== undefined) {
+        top.children.push({ type: 'text', value: decodeHtmlEntities(m[4]) });
+        continue;
+      }
+      const rawTag = m[0];
+      const tag = m[1].toLowerCase();
+      const isClose = rawTag.startsWith('</');
+      const isSelfClose = m[3] === '/' || VOID_HTML_TAGS.has(tag);
+      if (isClose) {
+        for (let i = stack.length - 1; i > 0; i--) {
+          if (stack[i].tag === tag) {
+            stack.length = i;
+            break;
+          }
+        }
+      } else {
+        const el = { type: 'el', tag, attrs: parseHtmlAttrsFallback(m[2]), children: [] };
+        top.children.push(el);
+        if (!isSelfClose) stack.push(el);
+      }
+    }
+    return rootNode;
+  }
+
+  function wrapDomNodeAsTree(node) {
+    if (!node) return null;
+    if (node.nodeType === 3) {
+      return { type: 'text', value: node.nodeValue || '' };
+    }
+    if (node.nodeType !== 1) return null;
+    const tag = String(node.tagName || '').toLowerCase();
+    const attrs = {};
+    if (node.attributes && node.attributes.length) {
+      for (let i = 0; i < node.attributes.length; i++) {
+        const a = node.attributes[i];
+        attrs[String(a.name || '').toLowerCase()] = String(a.value || '');
+      }
+    }
+    const children = [];
+    if (node.childNodes && node.childNodes.length) {
+      for (let i = 0; i < node.childNodes.length; i++) {
+        const wrapped = wrapDomNodeAsTree(node.childNodes[i]);
+        if (wrapped) children.push(wrapped);
+      }
+    }
+    return { type: 'el', tag, attrs, children };
+  }
+
+  function convertRichHtmlToStructuredText(html, options) {
+    const opts = options || {};
+    const allocated = Array.isArray(opts.existingImages) ? opts.existingImages.slice() : [];
+    const existingText = String(opts.existingText || '');
+    const inlineImages = [];
+    const pendingImages = [];
+    let tableCount = 0;
+    let inputCount = 0;
+    let imageCount = 0;
+    let emittedSoFar = existingText;
+
+    let tree = null;
+    if (typeof DOMParser === 'function') {
+      try {
+        const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+        if (doc && doc.body) tree = wrapDomNodeAsTree(doc.body);
+      } catch (_) {}
+    }
+    if (!tree) tree = parseHtmlFallbackTree(html);
+
+    const allocateImg = (src, alt) => {
+      const id = nextImageId(allocated, emittedSoFar);
+      const cleanAlt = String(alt || '').trim() || id;
+      allocated.push({ id });
+      emittedSoFar += ` ${formatMarker(id)}`;
+      imageCount++;
+      if (DATA_URI_RE.test(src)) {
+        inlineImages.push({
+          id,
+          dataUrl: src,
+          localPath: src,
+          sourceName: cleanAlt,
+          order: 0,
+          width: null,
+          height: null,
+          sizeBytes: 0
+        });
+      } else {
+        pendingImages.push({ id, src, alt: cleanAlt });
+      }
+      return formatMarker(id);
+    };
+
+    const collectTableRows = (node, rows) => {
+      if (!node || node.type !== 'el') return;
+      if (SKIP_HTML_TAGS.has(node.tag)) return;
+      if (node.tag === 'tr') {
+        const cells = [];
+        node.children.forEach(ch => {
+          if (ch.type === 'el' && (ch.tag === 'th' || ch.tag === 'td')) {
+            const rawCell = walk(ch, true)
+              .replace(/\r?\n+/g, ' ')
+              .replace(/[ \t\u00a0]+/g, ' ')
+              .trim()
+              .replace(/\|/g, '\\|');
+            cells.push(rawCell);
+          }
+        });
+        if (cells.length) rows.push(cells);
+        return;
+      }
+      node.children.forEach(ch => collectTableRows(ch, rows));
+    };
+
+    const walk = (node, inTableCell) => {
+      if (!node) return '';
+      if (node.type === 'text') return node.value;
+      if (node.type !== 'el') return '';
+      const tag = node.tag;
+      if (SKIP_HTML_TAGS.has(tag)) return '';
+      if (tag === 'br') return inTableCell ? ' ' : '\n';
+      if (tag === 'input') {
+        const t = String(node.attrs.type || 'text').toLowerCase();
+        if (NON_TEXT_INPUT_TYPES.has(t)) return '';
+        inputCount++;
+        return '____';
+      }
+      if (tag === 'img') {
+        const src = String(node.attrs.src || '').trim();
+        if (!src) return '';
+        const w = Number(node.attrs.width || 0);
+        const h = Number(node.attrs.height || 0);
+        if (w > 0 && w <= 16 && h > 0 && h <= 16) return '';
+        const marker = allocateImg(src, node.attrs.alt || node.attrs.title || '');
+        return inTableCell ? ` ${marker} ` : `\n${marker}\n`;
+      }
+      if (tag === 'table') {
+        const rows = [];
+        collectTableRows(node, rows);
+        if (!rows.length) return '';
+        const maxCols = rows.reduce((n, r) => Math.max(n, r.length), 0);
+        if (rows.length >= 2 && maxCols >= 2) {
+          tableCount++;
+          const pad = r => Array.from({ length: maxCols }, (_, i) => r[i] || '');
+          const header = pad(rows[0]);
+          const sep = Array.from({ length: maxCols }, () => '---');
+          const lines = [
+            `| ${header.join(' | ')} |`,
+            `| ${sep.join(' | ')} |`,
+            ...rows.slice(1).map(r => `| ${pad(r).join(' | ')} |`)
+          ];
+          return inTableCell ? lines.join(' ') : `\n${lines.join('\n')}\n`;
+        }
+        return '\n' + rows.map(r => r.filter(Boolean).join(' ')).filter(Boolean).join('\n') + '\n';
+      }
+      const inner = node.children.map(ch => walk(ch, inTableCell)).join('');
+      if (!inTableCell && BLOCK_HTML_TAGS.has(tag)) {
+        return `\n${inner}\n`;
+      }
+      return inner;
+    };
+
+    const text = walk(tree, false)
+      .replace(/\r/g, '')
+      .replace(/\u00a0/g, ' ')
+      .replace(/[ \t]+\n/g, '\n')
+      .replace(/\n[ \t]+/g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+
+    return { text, inlineImages, pendingImages, tableCount, inputCount, imageCount };
+  }
+
+  /* ---- Local Storage Usage Meter ---- */
+  function formatBytes(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function estimateDataUriBytesInString(str) {
+    const s = String(str || '');
+    if (!s.includes('data:image/')) return 0;
+    let total = 0;
+    const re = /data:image\/[^;,\s)]+;base64,[A-Za-z0-9+/=\r\n]+/gi;
+    let m;
+    while ((m = re.exec(s))) {
+      total += m[0].length * 2;
+    }
+    return total;
+  }
+
+  function measureStorageUsage(storage, stateObj, quotaBytes) {
+    const quota = Math.max(1, Number(quotaBytes) || (5 * 1024 * 1024));
+    let usedBytes = 0;
+    try {
+      if (storage && typeof storage.length === 'number' && typeof storage.key === 'function' && typeof storage.getItem === 'function') {
+        for (let i = 0; i < storage.length; i++) {
+          const k = storage.key(i);
+          if (k == null) continue;
+          const v = storage.getItem(k);
+          usedBytes += (String(k).length + String(v == null ? '' : v).length) * 2;
+        }
+      }
+    } catch (_) {}
+
+    let imageBytes = 0;
+    try {
+      const seenSrcs = new Set();
+      const banks = stateObj && Array.isArray(stateObj.banks) ? stateObj.banks : [];
+      banks.forEach(bank => {
+        const qs = bank && Array.isArray(bank.questions) ? bank.questions : [];
+        qs.forEach(q => {
+          if (!q || typeof q !== 'object') return;
+          if (Array.isArray(q.images)) {
+            q.images.forEach(img => {
+              const src = String((img && (img.dataUrl || img.dataUri || img.localPath || img.src)) || '');
+              if (src.startsWith('data:image/') && !seenSrcs.has(src)) {
+                seenSrcs.add(src);
+                imageBytes += src.length * 2;
+              }
+            });
+          }
+          ['question', 'analysis'].forEach(field => {
+            const val = String(q[field] || '');
+            if (val.includes('data:image/')) {
+              const re = /data:image\/[^;,\s)]+;base64,[A-Za-z0-9+/=\r\n]+/gi;
+              let m;
+              while ((m = re.exec(val))) {
+                if (!seenSrcs.has(m[0])) {
+                  seenSrcs.add(m[0]);
+                  imageBytes += m[0].length * 2;
+                }
+              }
+            }
+          });
+          if (Array.isArray(q.options)) {
+            q.options.forEach(opt => {
+              imageBytes += estimateDataUriBytesInString(opt && opt.text);
+            });
+          }
+        });
+      });
+    } catch (_) {}
+
+    const percent = Math.min(100, Math.round((usedBytes / quota) * 100));
+    const level = percent >= 88 ? 'danger' : (percent >= 70 ? 'warn' : 'ok');
+    return { usedBytes, imageBytes, quotaBytes: quota, percent, level };
+  }
+
+  function renderStorageMeterHtml(stats) {
+    const s = stats || { usedBytes: 0, imageBytes: 0, quotaBytes: 5 * 1024 * 1024, percent: 0, level: 'ok' };
+    const note = s.level === 'danger'
+      ? '<span class="plus-storage-note is-danger">空间即将用尽，请尽快导出备份或清理大图</span>'
+      : (s.level === 'warn'
+        ? '<span class="plus-storage-note is-warn">空间占用偏高，建议定期导出备份</span>'
+        : '');
+    return `<div class="plus-storage-meter is-${escHtml(s.level)}">` +
+      `<div class="plus-storage-meta">` +
+      `<span>本地存储：<b>${escHtml(formatBytes(s.usedBytes))}</b> / ${escHtml(formatBytes(s.quotaBytes))}（${s.percent}%）</span>` +
+      `<span>图片约 ${escHtml(formatBytes(s.imageBytes))}</span>` +
+      `</div>` +
+      `<div class="plus-storage-track" role="progressbar" aria-valuenow="${s.percent}" aria-valuemin="0" aria-valuemax="100">` +
+      `<div class="plus-storage-fill is-${escHtml(s.level)}" style="width:${Math.max(2, s.percent)}%"></div>` +
+      `</div>` +
+      note +
+      `</div>`;
+  }
+
+  let resizeTimer = 0;
   function init() {
     if (initialized) return;
     if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
@@ -980,6 +1404,17 @@
         openLightbox(img);
       }
     }, true);
+
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('resize', () => {
+        if (!pinState.pinned || pinState.mode !== 'split') return;
+        if (resizeTimer) clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          resizeTimer = 0;
+          if (pinState.pinned && pinState.mode === 'split') renderPinDock();
+        }, 120);
+      });
+    }
   }
 
   return {
@@ -1001,6 +1436,11 @@
     bindDraftImagesToQuestions,
     insertTextAtCursor,
     extractClipboardImageFiles,
+    hasRichHtmlStructure,
+    convertRichHtmlToStructuredText,
+    formatBytes,
+    measureStorageUsage,
+    renderStorageMeterHtml,
     openLightbox,
     openPinDock,
     togglePinForContainer,

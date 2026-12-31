@@ -1557,6 +1557,88 @@ dialog.plus-img-lightbox::backdrop {
   margin: 0 auto;
   border-radius: 6px;
 }
+.plus-pin-img.is-fit {
+  max-width: 100%;
+  max-height: calc(34vh - 20px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+/* Wide-screen Split View (Left Diagram / Right Question & Blanks) */
+@media (min-width: 1120px) {
+  body.practice-focus.plus-img-split-body .main {
+    padding: 0 !important;
+  }
+  body.practice-focus.plus-img-split-body:not(.practice-rail-collapsed-v34) .main > #practice.view.active {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 18px 256px 18px 18px !important;
+    box-sizing: border-box !important;
+  }
+  body.practice-focus.plus-img-split-body.practice-rail-collapsed-v34 .main > #practice.view.active {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 18px 56px 18px 18px !important;
+    box-sizing: border-box !important;
+  }
+  body.practice-focus.plus-img-split-body #practice #practice-card.plus-img-split-active {
+    width: 100% !important;
+    max-width: 1280px !important;
+    margin: 0 auto !important;
+    display: grid !important;
+    grid-template-columns: minmax(340px, 44%) minmax(0, 1fr);
+    column-gap: 20px;
+    align-items: start;
+  }
+  body.practice-focus #practice-card.plus-img-split-active > .practice-focus-head,
+  body.practice-focus #practice-card.plus-img-split-active > #plus-focus-type-switcher,
+  body.practice-focus #practice-card.plus-img-split-active > .practice-nav-v26 {
+    grid-column: 1 / -1;
+  }
+  body.practice-focus #practice-card.plus-img-split-active > #plus-img-pin-mount {
+    grid-column: 1;
+    grid-row: 3 / span 8;
+    position: sticky;
+    top: 12px;
+    margin: 0;
+    align-self: start;
+    z-index: 26;
+  }
+  body.practice-focus #practice-card.plus-img-split-active > :not(.practice-focus-head):not(#plus-focus-type-switcher):not(#plus-img-pin-mount):not(.practice-nav-v26):not(.practice-side-v31) {
+    grid-column: 2;
+    min-width: 0;
+  }
+  body.practice-focus #practice-card.plus-img-split-active .plus-img-pin-dock.is-split .plus-pin-body {
+    max-height: calc(100vh - 96px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: auto;
+  }
+  body.practice-focus #practice-card.plus-img-split-active .plus-img-pin-dock.is-split .plus-pin-img.is-fit {
+    max-height: calc(100vh - 120px);
+  }
+  body.practice-focus #practice-card.plus-img-split-active .question-title .plus-img-figure {
+    padding: 6px 12px;
+    margin: 8px 0;
+    border-style: dashed;
+    background: var(--plus-surface-soft);
+  }
+  body.practice-focus #practice-card.plus-img-split-active .question-title .plus-img-figure .plus-img-stage,
+  body.practice-focus #practice-card.plus-img-split-active .question-title .plus-img-figure .plus-img-toolbar {
+    display: none;
+  }
+  body.practice-focus #practice-card.plus-img-split-active .question-title .plus-img-figure::before {
+    content: "原图已固定在左侧对照区（" attr(data-plus-img-alt) "）";
+    display: block;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--plus-code-muted);
+  }
+}
 
 /* Compact inline blanks inside rendered tables */
 .q-table .plus-inline-blank-wrap {
@@ -1627,6 +1709,123 @@ dialog.plus-img-lightbox::backdrop {
   object-fit: cover;
   border-radius: 5px;
 }
+.plus-paste-chip.is-pending {
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-style: dashed;
+  border-color: #d97706;
+  background: rgba(254, 243, 199, 0.65);
+  color: #92400e;
+}
+:root[data-study-mode="dark"] .plus-paste-chip.is-pending {
+  background: rgba(217, 119, 6, 0.2);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+.plus-pending-label {
+  font-size: 11px;
+  opacity: 0.9;
+}
+.plus-pending-paste-box {
+  width: 100px;
+  min-width: 84px;
+  padding: 2px 6px !important;
+  font-size: 11.5px !important;
+  border-radius: 6px;
+}
+
+/* Edit modal live single-question preview */
+.plus-edit-preview-box {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--plus-code-border);
+  background: var(--plus-surface-soft);
+}
+.plus-edit-preview-box > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+.plus-edit-preview-box > summary::-webkit-details-marker {
+  display: none;
+}
+.plus-edit-preview-body {
+  margin-top: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--plus-code-border);
+  background: var(--plus-surface);
+  max-height: 42vh;
+  overflow: auto;
+}
+.plus-edit-preview-analysis {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--plus-code-border);
+  font-size: 13.5px;
+}
+.plus-edit-preview-analysis > b {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--plus-code-muted);
+  font-size: 12px;
+}
+
+/* Settings localStorage usage meter */
+#plus-storage-meter {
+  margin: 10px 0 12px;
+}
+.plus-storage-meter {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--plus-code-border);
+  background: var(--plus-surface-soft);
+  font-size: 12.5px;
+}
+.plus-storage-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--plus-code-fg);
+}
+.plus-storage-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+.plus-storage-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+  background: var(--study-color, #2563eb);
+}
+.plus-storage-fill.is-warn {
+  background: #d97706;
+}
+.plus-storage-fill.is-danger {
+  background: #dc2626;
+}
+.plus-storage-note {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.plus-storage-note.is-warn { color: #b45309; }
+.plus-storage-note.is-danger { color: #dc2626; }
+:root[data-study-mode="dark"] .plus-storage-note.is-warn { color: #fbbf24; }
+:root[data-study-mode="dark"] .plus-storage-note.is-danger { color: #f87171; }
 
 @media (max-width: 720px) {
   .plus-img-toolbar {
