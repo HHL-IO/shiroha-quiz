@@ -3,6 +3,7 @@ package com.yiqiu.shirohaquiz.ui.screens
 import androidx.compose.runtime.mutableStateOf
 import com.yiqiu.shirohaquiz.document.DocumentImportDraft
 import com.yiqiu.shirohaquiz.document.DocumentImportTarget
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageAssetManager
 import com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor
 
 internal class ImportSourceDraft {
@@ -14,6 +15,14 @@ internal class ImportSourceDraft {
     val importedImages = mutableStateOf<List<QuestionImportAssetExtractor.ExtractedImportImage>>(emptyList())
     val importedImageAssignments = mutableStateOf<Map<String, Int>>(emptyMap())
     val ocrImportActive = mutableStateOf(false)
+
+    init {
+        QuestionImageAssetManager.registerDraftPathProvider(this) {
+            importedImages.value.mapNotNull { entry ->
+                entry.image.localPath.takeIf { it.isNotBlank() }
+            }.toSet()
+        }
+    }
 
     fun accept(draft: DocumentImportDraft) {
         when (draft.target) {

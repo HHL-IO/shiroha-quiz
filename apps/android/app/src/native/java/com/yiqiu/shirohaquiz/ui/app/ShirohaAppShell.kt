@@ -501,7 +501,8 @@ fun ShirohaAppShell() {
                             onOpenPreference = { navigateTo(MainTab.AiSettings) },
                             onOpenDocumentRecognition = { navigateTo(MainTab.DocumentRecognition) },
                             ocrImportDraft = DocumentRecognitionManager.pendingImportDraft,
-                            onOcrImportDraftConsumed = DocumentRecognitionManager::consumePendingImportDraft
+                            onOcrImportDraftConsumed = DocumentRecognitionManager::consumePendingImportDraft,
+                            onDemoPractice = { navigateRoot(MainTab.Practice) }
                         )
                         MainTab.Me -> MeScreen(
                             onOpenRecords = { navigateTo(MainTab.Records) },

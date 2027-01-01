@@ -6,6 +6,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import com.yiqiu.shirohaquiz.ui.components.shirohaNoRippleClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.ExitToApp
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.automirrored.rounded.ListAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
@@ -68,6 +76,11 @@ import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.state.ExamSummary
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.components.ActionPillButton
+import com.yiqiu.shirohaquiz.ui.components.QuestionImagePinDock
+import com.yiqiu.shirohaquiz.ui.components.QuestionPinDockController
+import com.yiqiu.shirohaquiz.state.QuestionImageComparePrefsStore
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageCompareSupport
+import com.yiqiu.shirohaquiz.ui.text.QuestionImagePinMode
 import com.yiqiu.shirohaquiz.ui.components.CodeRichText
 import com.yiqiu.shirohaquiz.ui.components.EmptyStateIllustration
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
@@ -864,6 +877,102 @@ private fun ActiveExamPanel(
                 contentAlignment = Alignment.CenterEnd
             ) {
                 StatusChip(formatExamSeconds(QuizRepository.examRemainingSeconds))
+            }
+        }
+        val examStemPinImages = remember(examQuestion.id, examQuestion.question, examQuestion.analysis, examQuestion.images) {
+            QuestionImageCompareSupport.stemVisibleImages(examQuestion.question, examQuestion.analysis, examQuestion.images)
+        }
+        if (examStemPinImages.isNotEmpty()) {
+            val examPinController = remember { QuestionPinDockController() }
+            var examPinPrefs by remember { mutableStateOf(QuestionImageComparePrefsStore.load(examContext)) }
+            var examFullscreenIndex by remember { mutableIntStateOf(-1) }
+            var examFloatDockSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+            val examDensity = LocalDensity.current
+            val examConfig = LocalConfiguration.current
+            val examViewportSize = with(examDensity) {
+                androidx.compose.ui.unit.IntSize(
+                    examConfig.screenWidthDp.dp.roundToPx(),
+                    examConfig.screenHeightDp.dp.roundToPx()
+                )
+            }
+            LaunchedEffect(examQuestion.id, QuestionImageCompareSupport.imageSetKey(examStemPinImages)) {
+                examPinController.syncWithQuestion(examStemPinImages)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = { examPinController.toggleForQuestion(examStemPinImages) },
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .testTag("exam_pin_images_button")
+                        .semantics { contentDescription = if (examPinController.pinned) "取消固定对照" else "固定对照看图" }
+                ) {
+                    Icon(Icons.Rounded.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.size(4.dp))
+                    Text(if (examPinController.pinned) "收起对照" else "对照看图", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (examPinController.pinned && examStemPinImages.isNotEmpty()) {
+                Popup(
+                    alignment = Alignment.TopStart,
+                    offset = examPinController.floatOffset,
+                    properties = PopupProperties(focusable = false, clippingEnabled = false)
+                ) {
+                    Box(Modifier.onSizeChanged { examFloatDockSize = it }) {
+                        QuestionImagePinDock(
+                            images = examPinController.images,
+                            index = examPinController.index,
+                            zoomState = examPinController.zoomState,
+                            effectiveMode = QuestionImagePinMode.FLOAT,
+                            whitePlate = examPinPrefs.whitePlate,
+                            inverted = examPinPrefs.inverted,
+                            collapsed = examPinController.collapsed,
+                            canSplit = false,
+                            allowSticky = false,
+                            showModeSwitcher = false,
+                            onSelectMode = {},
+                            onWhitePlateChange = { plate ->
+                                examPinPrefs = examPinPrefs.copy(whitePlate = plate)
+                                QuestionImageComparePrefsStore.save(examContext, examPinPrefs)
+                            },
+                            onInvertedChange = { inv ->
+                                examPinPrefs = examPinPrefs.copy(inverted = inv)
+                                QuestionImageComparePrefsStore.save(examContext, examPinPrefs)
+                            },
+                            onIndexChange = { examPinController.selectIndex(it) },
+                            onZoomStateChange = { examPinController.updateZoomState(it) },
+                            onCollapseChange = { examPinController.updateCollapsed(it) },
+                            onOpenFullscreen = { examFullscreenIndex = it },
+                            onClose = { examPinController.close() },
+                            headerDragModifier = Modifier.pointerInput(examViewportSize, examFloatDockSize) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    examPinController.moveFloatBy(
+                                        dragAmount.x, dragAmount.y,
+                                        examViewportSize.width, examViewportSize.height,
+                                        examFloatDockSize.width, examFloatDockSize.height
+                                    )
+                                }
+                            },
+                            modifier = Modifier.width(320.dp)
+                        )
+                    }
+                }
+            }
+            if (examFullscreenIndex >= 0 && examPinController.images.isNotEmpty()) {
+                com.yiqiu.shirohaquiz.ui.components.QuestionImageLightbox(
+                    images = examPinController.images,
+                    startIndex = examFullscreenIndex.coerceIn(examPinController.images.indices),
+                    onDismiss = { examFullscreenIndex = -1 },
+                    initialWhitePlate = examPinPrefs.whitePlate,
+                    initialInverted = examPinPrefs.inverted,
+                    onAppearanceChange = { plate, inv ->
+                        examPinPrefs = examPinPrefs.copy(whitePlate = plate, inverted = inv)
+                        QuestionImageComparePrefsStore.save(examContext, examPinPrefs)
+                    }
+                )
             }
         }
         Spacer(Modifier.height(18.dp))

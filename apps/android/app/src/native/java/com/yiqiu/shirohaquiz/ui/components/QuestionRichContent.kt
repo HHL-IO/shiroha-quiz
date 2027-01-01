@@ -42,7 +42,8 @@ fun QuestionRichContent(
     fontWeight: FontWeight? = null,
     inlineBlank: InlineBlankUiState? = null,
     maxPreviewHeight: Dp = 360.dp,
-    showMeta: Boolean = true
+    showMeta: Boolean = true,
+    onPinImage: ((Int) -> Unit)? = null
 ) {
     val masked = remember(text) { QuestionImageProtocol.maskMarkers(text) }
     val lookup = remember(images) { QuestionImageProtocol.buildLookup(images) }
@@ -94,7 +95,8 @@ fun QuestionRichContent(
                         onOpen = { lightboxIndex = index },
                         maxPreviewHeight = maxPreviewHeight,
                         showMeta = showMeta,
-                        testTag = "question_inline_image_$markerId"
+                        testTag = "question_inline_image_$markerId",
+                        onPin = onPinImage?.let { cb -> { cb(index) } }
                     )
                 }
             } else null

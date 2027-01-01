@@ -14,6 +14,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
@@ -79,6 +84,7 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -123,6 +129,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
@@ -173,6 +180,12 @@ import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionCard
 import com.yiqiu.shirohaquiz.ui.components.QuizOptionResultStyle
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
+import com.yiqiu.shirohaquiz.ui.components.QuestionImagePinDock
+import com.yiqiu.shirohaquiz.ui.components.QuestionPinDockController
+import com.yiqiu.shirohaquiz.state.QuestionImageComparePrefsStore
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageComparePrefs
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageCompareSupport
+import com.yiqiu.shirohaquiz.ui.text.QuestionImagePinMode
 import com.yiqiu.shirohaquiz.ui.components.QuizSessionExitIconButton
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
@@ -546,19 +559,97 @@ fun PracticeScreen(
     val landscapeContentWidthDp = (configuration.screenWidthDp - 88).coerceAtLeast(320).dp
     val rightPaneWidth = if (isLandscapeTwoPane) (landscapeContentWidthDp * 0.42f).coerceIn(300.dp, 450.dp) else 0.dp
     val showPortraitStickyBar = !isLandscapeTwoPane && isPracticeRunning
+
+    // 三态对照看图（吸顶 / 横屏左图右题分栏 / 浮窗）与对照偏好记忆
+    val pinDockController = remember { QuestionPinDockController() }
+    var imageComparePrefs by remember { mutableStateOf(QuestionImageComparePrefsStore.load(context)) }
+    val stemPinImages = remember(question?.id, question?.question, question?.analysis, question?.images) {
+        question?.let {
+            QuestionImageCompareSupport.stemVisibleImages(it.question, it.analysis, it.images)
+        }.orEmpty()
+    }
+    val canSplitPin = QuestionImageCompareSupport.canUseSplitMode(
+        screenWidthDp = configuration.screenWidthDp,
+        isLandscapeTwoPane = isLandscapeTwoPane
+    )
+    val effectivePinMode = QuestionImageCompareSupport.resolveEffectiveMode(
+        preferred = imageComparePrefs.mode,
+        canSplit = canSplitPin
+    )
+    val pinDockActive = isPracticeRunning && pinDockController.pinned && stemPinImages.isNotEmpty()
+    val showStickyPinDock = pinDockActive && effectivePinMode == QuestionImagePinMode.STICKY
+    val showSplitPinPane = pinDockActive && effectivePinMode == QuestionImagePinMode.SPLIT
+    val showFloatPinDock = pinDockActive && effectivePinMode == QuestionImagePinMode.FLOAT
+    var stickyPinHeightPx by remember { mutableIntStateOf(0) }
+    var viewportSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var floatDockSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var fullscreenPinIndex by remember { mutableIntStateOf(-1) }
+    var fullscreenPinImages by remember { mutableStateOf<List<com.yiqiu.shirohaquiz.importer.model.QuestionImage>>(emptyList()) }
+    val splitPinPaneWidth = (landscapeContentWidthDp * 0.27f).coerceIn(230.dp, 300.dp)
+    val currentDensity = LocalDensity.current
+
+    LaunchedEffect(question?.id, QuestionImageCompareSupport.imageSetKey(stemPinImages), isPracticeRunning) {
+        pinDockController.syncWithQuestion(if (isPracticeRunning) stemPinImages else emptyList())
+    }
+
+    fun updateComparePrefs(transform: (QuestionImageComparePrefs) -> QuestionImageComparePrefs) {
+        imageComparePrefs = transform(imageComparePrefs)
+        QuestionImageComparePrefsStore.save(context, imageComparePrefs)
+    }
+
+    @Composable
+    fun PinDockContent(
+        mode: QuestionImagePinMode,
+        fillHeight: Boolean,
+        modifier: Modifier = Modifier,
+        headerDragModifier: Modifier = Modifier
+    ) {
+        com.yiqiu.shirohaquiz.ui.components.QuestionImagePinDock(
+            images = pinDockController.images,
+            index = pinDockController.index,
+            zoomState = pinDockController.zoomState,
+            effectiveMode = mode,
+            whitePlate = imageComparePrefs.whitePlate,
+            inverted = imageComparePrefs.inverted,
+            collapsed = pinDockController.collapsed,
+            canSplit = canSplitPin,
+            onSelectMode = { target -> updateComparePrefs { it.copy(mode = target) } },
+            onWhitePlateChange = { plate -> updateComparePrefs { it.copy(whitePlate = plate) } },
+            onInvertedChange = { inv -> updateComparePrefs { it.copy(inverted = inv) } },
+            onIndexChange = { pinDockController.selectIndex(it) },
+            onZoomStateChange = { next -> pinDockController.updateZoomState(next) },
+            onCollapseChange = { pinDockController.updateCollapsed(it) },
+            onOpenFullscreen = { idx ->
+                fullscreenPinImages = pinDockController.images
+                fullscreenPinIndex = idx
+            },
+            onClose = { pinDockController.close() },
+            modifier = modifier,
+            headerDragModifier = headerDragModifier,
+            fillBodyHeight = fillHeight,
+            bodyMaxHeight = if (mode == QuestionImagePinMode.SPLIT) 560.dp else 250.dp
+        )
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
             .testTag("practice_viewport")
-            .onSizeChanged { practiceViewportHeight = it.height }
+            .onSizeChanged {
+                practiceViewportHeight = it.height
+                viewportSizePx = it
+            }
     ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(screenScrollState)
             .padding(
-                start = if (isLandscapeTwoPane) ShirohaSpacing.Lg else ShirohaSpacing.Xl,
-                top = ShirohaSpacing.Sm,
+                start = when {
+                    isLandscapeTwoPane && showSplitPinPane -> ShirohaSpacing.Lg + splitPinPaneWidth + ShirohaSpacing.Sm
+                    isLandscapeTwoPane -> ShirohaSpacing.Lg
+                    else -> ShirohaSpacing.Xl
+                },
+                top = ShirohaSpacing.Sm + (if (showStickyPinDock) with(currentDensity) { stickyPinHeightPx.toDp() } else 0.dp),
                 end = if (isLandscapeTwoPane) rightPaneWidth + ShirohaSpacing.Lg * 2 else ShirohaSpacing.Xl,
                 bottom = if (showPortraitStickyBar) 88.dp else ShirohaDimens.PageBottomPadding
             ),
@@ -1530,6 +1621,33 @@ fun PracticeScreen(
                     }
                 }
                 @Composable fun Tools() {
+                    if (isPracticeRunning && stemPinImages.isNotEmpty()) {
+                        val pinActive = pinDockController.pinned
+                        Surface(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    pinDockController.toggleForQuestion(stemPinImages)
+                                }
+                                .testTag("practice_pin_images_button")
+                                .semantics {
+                                    contentDescription = if (pinActive) "取消固定对照" else "固定对照看图"
+                                    role = Role.Button
+                                },
+                            shape = CircleShape,
+                            color = if (pinActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PushPin,
+                                    contentDescription = null,
+                                    tint = if (pinActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                     FavoriteQuestionIconButton(
                         favorited = isCurrentQuestionFavorited,
                         onClick = { QuizRepository.toggleCurrentPracticeFavorite(context) }
@@ -1684,7 +1802,10 @@ fun PracticeScreen(
                 fontWeight = FontWeight.SemiBold,
                 inlineBlank = inlineBlankState,
                 maxPreviewHeight = 360.dp,
-                showMeta = true
+                showMeta = true,
+                onPinImage = { startIdx ->
+                    pinDockController.open(stemPinImages, startIdx)
+                }
             )
             Spacer(Modifier.height(18.dp))
 
@@ -2396,6 +2517,8 @@ fun PracticeScreen(
                         answerLabel = landscapeAnswerLabel,
                         answerText = landscapeAnswerText,
                         analysisText = landscapeAnalysisText,
+                        questionImages = question.images,
+                        questionStemText = question.question,
                         canShowAiPanel = canShowSingleQuestionAiAnalysis,
                         canUndo = isSubmitted && !isReciteMode && !isBatchPractice,
                         onUndo = {
@@ -2474,6 +2597,67 @@ fun PracticeScreen(
             }
         }
     }
+
+    if (showStickyPinDock) {
+        PinDockContent(
+            mode = QuestionImagePinMode.STICKY,
+            fillHeight = false,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(3f)
+                .padding(horizontal = ShirohaSpacing.Xl, vertical = 2.dp)
+                .onSizeChanged { stickyPinHeightPx = it.height }
+        )
+    }
+
+    if (showSplitPinPane) {
+        PinDockContent(
+            mode = QuestionImagePinMode.SPLIT,
+            fillHeight = true,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(2f)
+                .width(splitPinPaneWidth)
+                .fillMaxHeight()
+                .padding(start = ShirohaSpacing.Lg, top = ShirohaSpacing.Sm, bottom = ShirohaDimens.PageBottomPadding)
+        )
+    }
+
+    if (showFloatPinDock) {
+        PinDockContent(
+            mode = QuestionImagePinMode.FLOAT,
+            fillHeight = false,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .offset { pinDockController.floatOffset }
+                .zIndex(4f)
+                .width(320.dp)
+                .onSizeChanged { size -> floatDockSizePx = size },
+            headerDragModifier = Modifier.pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    pinDockController.moveFloatBy(
+                        dragAmount.x, dragAmount.y,
+                        viewportSizePx.width, viewportSizePx.height,
+                        floatDockSizePx.width, floatDockSizePx.height
+                    )
+                }
+            }
+        )
+    }
+
+    if (fullscreenPinIndex >= 0 && fullscreenPinImages.isNotEmpty()) {
+        com.yiqiu.shirohaquiz.ui.components.QuestionImageLightbox(
+            images = fullscreenPinImages,
+            startIndex = fullscreenPinIndex.coerceIn(fullscreenPinImages.indices),
+            onDismiss = { fullscreenPinIndex = -1 },
+            initialWhitePlate = imageComparePrefs.whitePlate,
+            initialInverted = imageComparePrefs.inverted,
+            onAppearanceChange = { plate, inv ->
+                updateComparePrefs { it.copy(whitePlate = plate, inverted = inv) }
+            }
+        )
+    }
     }
 }
 
@@ -2496,6 +2680,8 @@ private data class LandscapePracticePanelData(
     val answerLabel: String,
     val answerText: String,
     val analysisText: String,
+    val questionImages: List<com.yiqiu.shirohaquiz.importer.model.QuestionImage> = emptyList(),
+    val questionStemText: String = "",
     val canShowAiPanel: Boolean,
     val canUndo: Boolean,
     val onUndo: () -> Unit,
@@ -2573,10 +2759,15 @@ private fun PracticeLandscapeRightPane(
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(4.dp))
-                    AnalysisRichText(
+                    com.yiqiu.shirohaquiz.ui.components.QuestionRichContent(
                         text = panel.analysisText,
+                        images = panel.questionImages,
+                        excludeText = panel.questionStemText,
+                        modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxPreviewHeight = 280.dp,
+                        showMeta = false
                     )
                     if (panel.canShowAiPanel) {
                         Spacer(Modifier.height(14.dp))

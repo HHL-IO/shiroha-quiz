@@ -33,6 +33,125 @@ object QuestionImageAssetManager {
         val directoryCount: Int
     )
 
+    data class OrphanScanResult(
+        val orphanCount: Int,
+        val reclaimableBytes: Long,
+        val totalImageCount: Int
+    )
+
+    data class OrphanCleanupResult(
+        val deletedCount: Int,
+        val reclaimedBytes: Long,
+        val removedDirCount: Int
+    )
+
+    private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
+    private val draftPathProviders =
+        java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, () -> Set<String>>())
+
+    /** 登记内存中未保存草稿的图片路径来源（弱引用持有 owner，避免泄漏页面草稿对象）。 */
+    fun registerDraftPathProvider(owner: Any, provider: () -> Set<String>) {
+        synchronized(draftPathProviders) {
+            draftPathProviders[owner] = provider
+        }
+    }
+
+    fun unregisterDraftPathProvider(owner: Any) {
+        synchronized(draftPathProviders) {
+            draftPathProviders.remove(owner)
+        }
+    }
+
+    fun activeDraftImagePaths(): Set<String> = synchronized(draftPathProviders) {
+        draftPathProviders.values.flatMap { provider ->
+            runCatching { provider() }.getOrDefault(emptySet())
+        }.toSet()
+    }
+
+    private fun isProtectedOrReferenced(
+        file: File,
+        rootDir: File,
+        corpusNormalized: String,
+        protectedPaths: Set<String>,
+        minAgeMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (minAgeMs > 0 && nowMs - file.lastModified() < minAgeMs) return true
+        val absPath = file.absolutePath.replace('\\', '/')
+        val canonicalPath = runCatching { file.canonicalPath.replace('\\', '/') }.getOrDefault(absPath)
+        val relPath = runCatching {
+            file.relativeTo(rootDir.parentFile ?: rootDir).path.replace('\\', '/')
+        }.getOrDefault(file.name)
+        for (p in protectedPaths) {
+            val np = p.replace('\\', '/')
+            if (np == absPath || np == canonicalPath || np == relPath || np.endsWith("/$relPath")) return true
+        }
+        if (absPath.isNotBlank() && corpusNormalized.contains(absPath)) return true
+        if (canonicalPath.isNotBlank() && corpusNormalized.contains(canonicalPath)) return true
+        if (relPath.isNotBlank() && corpusNormalized.contains(relPath)) return true
+        return false
+    }
+
+    private fun orphanCandidates(
+        rootDir: File,
+        referenceCorpus: String,
+        protectedPaths: Set<String>,
+        minAgeMs: Long,
+        nowMs: Long
+    ): List<File> {
+        if (!rootDir.isDirectory) return emptyList()
+        val corpus = referenceCorpus.replace('\\', '/')
+        return rootDir.walkTopDown()
+            .filter { file ->
+                file.isFile && file.extension.lowercase(Locale.ROOT) in imageExtensions &&
+                    !isProtectedOrReferenced(file, rootDir, corpus, protectedPaths, minAgeMs, nowMs)
+            }
+            .toList()
+    }
+
+    fun scanOrphanFiles(
+        rootDir: File,
+        referenceCorpus: String,
+        protectedPaths: Set<String> = emptySet(),
+        minAgeMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis()
+    ): OrphanScanResult {
+        val orphans = orphanCandidates(rootDir, referenceCorpus, protectedPaths, minAgeMs, nowMs)
+        val totalCount = if (!rootDir.isDirectory) 0 else rootDir.walkTopDown().count {
+            it.isFile && it.extension.lowercase(Locale.ROOT) in imageExtensions
+        }
+        return OrphanScanResult(orphans.size, orphans.sumOf { it.length() }, totalCount)
+    }
+
+    fun cleanupOrphanFiles(
+        rootDir: File,
+        referenceCorpus: String,
+        protectedPaths: Set<String> = emptySet(),
+        minAgeMs: Long = 0L,
+        nowMs: Long = System.currentTimeMillis()
+    ): OrphanCleanupResult {
+        val orphans = orphanCandidates(rootDir, referenceCorpus, protectedPaths, minAgeMs, nowMs)
+        var deleted = 0
+        var reclaimed = 0L
+        orphans.forEach { file ->
+            val size = file.length()
+            if (file.delete()) {
+                deleted++
+                reclaimed += size
+            }
+        }
+        var removedDirs = 0
+        if (rootDir.isDirectory) {
+            val emptyDirs = rootDir.walkBottomUp().filter {
+                it.isDirectory && it != rootDir && it.listFiles()?.isEmpty() == true
+            }.toList()
+            emptyDirs.forEach { if (it.delete()) removedDirs++ }
+        }
+        return OrphanCleanupResult(deleted, reclaimed, removedDirs)
+    }
+
+    fun questionAssetsRoot(context: Context): File = File(context.filesDir, "question_assets")
+
     fun newSessionDir(context: Context): File =
         File(context.filesDir, "question_assets/paste_${UUID.randomUUID()}").apply { mkdirs() }
 

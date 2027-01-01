@@ -101,6 +101,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -181,7 +182,8 @@ internal fun ImportScreen(
     onOpenPreference: () -> Unit,
     onOpenDocumentRecognition: () -> Unit,
     ocrImportDraft: DocumentImportDraft? = null,
-    onOcrImportDraftConsumed: (String) -> Unit = {}
+    onOcrImportDraftConsumed: (String) -> Unit = {},
+    onDemoPractice: () -> Unit = onImportSaved
 ) {
     val context = LocalContext.current
     val importScope = rememberCoroutineScope()
@@ -931,6 +933,20 @@ internal fun ImportScreen(
         }
     }
 
+    var importEditorTopInRootPx by remember { mutableIntStateOf(0) }
+    var importScrollContainerTopInRootPx by remember { mutableIntStateOf(0) }
+    var importScrollStateRef by remember { mutableStateOf<androidx.compose.foundation.ScrollState?>(null) }
+
+    /** 解析触发与完成时把编辑器头部和按钮滚回视口上方，避免状态卡插入 + 键盘收起导致按钮大幅下移造成“点击无反应”观感。 */
+    fun scrollImportToEditor() {
+        val scrollState = importScrollStateRef ?: return
+        importScope.launch {
+            delay(60)
+            val target = (scrollState.value + (importEditorTopInRootPx - importScrollContainerTopInRootPx) - 32).coerceAtLeast(0)
+            scrollState.animateScrollTo(target)
+        }
+    }
+
     fun startParse() {
         if (isImportBusy) return
         if (rawText.isBlank() || (useDualImport && answerText.isBlank())) {
@@ -952,6 +968,7 @@ internal fun ImportScreen(
         statusText = busyText
         isStatusWarn = false
         clearParsedResult()
+        scrollImportToEditor()
         importScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.Default) {
@@ -1006,6 +1023,7 @@ internal fun ImportScreen(
                 statusText = "解析失败：${error.message ?: "请检查题库文件格式"}"
                 isStatusWarn = true
             }
+            scrollImportToEditor()
         }
     }
 
@@ -1169,6 +1187,7 @@ internal fun ImportScreen(
 
     val shouldPickAnswerFile = useDualImport && selectedFileName != "未选择文件"
     val importScrollState = rememberScrollState()
+    importScrollStateRef = importScrollState
     var importViewportHeightPx by remember { mutableIntStateOf(0) }
     var importTopContentHeightPx by remember { mutableIntStateOf(0) }
     var importEditorCardHeightPx by remember { mutableIntStateOf(0) }
@@ -1203,6 +1222,7 @@ internal fun ImportScreen(
             .fillMaxSize()
             .testTag("import_viewport")
             .onSizeChanged { importViewportHeightPx = it.height }
+            .onGloballyPositioned { importScrollContainerTopInRootPx = it.positionInRoot().y.toInt() }
             .verticalScroll(importScrollState)
             .padding(
                 start = ShirohaSpacing.Xl,
@@ -1369,6 +1389,19 @@ internal fun ImportScreen(
                 },
                 onClearDrafts = ::clearPasteDrafts,
                 onRefreshStorage = { pasteStorageStats = QuestionImageAssetManager.measureStorage(context) },
+                onLoadDemoBank = {
+                    val bank = loadImageDemoBank(context, startPractice = true)
+                    if (bank != null) {
+                        pasteStorageStats = QuestionImageAssetManager.measureStorage(context)
+                        onDemoPractice()
+                    } else {
+                        statusText = "加载图文测试题库失败：内置题库资源缺失或数据无效。"
+                        isStatusWarn = true
+                    }
+                },
+                onCleanupOrphans = {
+                    QuizRepository.cleanupOrphanImages(context, minAgeMs = 60_000L)
+                },
                 enabled = !isImportBusy
             )
 
@@ -1409,7 +1442,7 @@ internal fun ImportScreen(
                 }
             }
         } else {
-            GlassCard(modifier = Modifier.testTag("import_editor_card").onSizeChanged { importEditorCardHeightPx = it.height }) {
+            GlassCard(modifier = Modifier.testTag("import_editor_card").onSizeChanged { importEditorCardHeightPx = it.height }.onGloballyPositioned { importEditorTopInRootPx = it.positionInRoot().y.toInt() }) {
                 val hasRawText = rawText.isNotBlank()
                 val hasSelectedFile = selectedFileName != "未选择文件"
                 val rawTextTitle = when {
@@ -1452,7 +1485,9 @@ internal fun ImportScreen(
                         primary = true,
                         modifier = Modifier
                             .width(rawTextActionButtonWidth)
-                            .height(rawTextActionButtonHeight),
+                            .height(rawTextActionButtonHeight)
+                            .testTag("import_start_parse_button")
+                            .semantics { contentDescription = "开始解析" },
                         fillWidthContent = true,
                         onClick = { startParse() }
                     )

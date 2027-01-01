@@ -114,16 +114,32 @@ fun QuestionImageInlineCard(
     modifier: Modifier = Modifier,
     maxPreviewHeight: Dp = 360.dp,
     showMeta: Boolean = false,
-    testTag: String? = null
+    testTag: String? = null,
+    onPin: (() -> Unit)? = null
 ) {
-    QuestionImagePreview(
-        image = image,
-        maxPreviewHeight = maxPreviewHeight,
-        showMeta = showMeta,
-        modifier = modifier,
-        testTag = testTag,
-        onOpen = onOpen
-    )
+    Column(modifier = modifier.fillMaxWidth()) {
+        QuestionImagePreview(
+            image = image,
+            maxPreviewHeight = maxPreviewHeight,
+            showMeta = showMeta,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = testTag,
+            onOpen = onOpen
+        )
+        if (onPin != null) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    onClick = onPin,
+                    modifier = Modifier
+                        .heightIn(min = 32.dp)
+                        .then(if (testTag != null) Modifier.testTag("${testTag}_pin") else Modifier)
+                        .semantics { contentDescription = "固定对照看图" }
+                ) {
+                    Text("固定对照", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -197,12 +213,15 @@ private fun QuestionImagePreview(
     }
 }
 
-/** 高清缩放灯箱：50%–500% 捏合/滚轮锚点缩放、有界平移、白底托盘、1:1、反色与多图翻页。 */
+/** 高清缩放灯箱：50%–500% 捏合/滚轮锚点缩放、有界平移、白底托盘、1:1、反色与多图翻页；外观偏好默认记忆。 */
 @Composable
 fun QuestionImageLightbox(
     images: List<QuestionImage>,
     startIndex: Int,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialWhitePlate: Boolean? = null,
+    initialInverted: Boolean? = null,
+    onAppearanceChange: ((whitePlate: Boolean, inverted: Boolean) -> Unit)? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -211,7 +230,10 @@ fun QuestionImageLightbox(
         QuestionImageLightboxContent(
             images = images,
             startIndex = startIndex,
-            onDismiss = onDismiss
+            onDismiss = onDismiss,
+            initialWhitePlate = initialWhitePlate,
+            initialInverted = initialInverted,
+            onAppearanceChange = onAppearanceChange
         )
     }
 }
@@ -222,18 +244,27 @@ fun QuestionImageLightboxContent(
     images: List<QuestionImage>,
     startIndex: Int,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    initialWhitePlate: Boolean? = null,
+    initialInverted: Boolean? = null,
+    onAppearanceChange: ((whitePlate: Boolean, inverted: Boolean) -> Unit)? = null
 ) {
     if (images.isEmpty()) {
         LaunchedEffect(Unit) { onDismiss() }
         return
     }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val persistedPrefs = remember { com.yiqiu.shirohaquiz.state.QuestionImageComparePrefsStore.load(appContext) }
     var index by remember(images) {
         mutableIntStateOf(startIndex.coerceIn(images.indices))
     }
     var zoomState by remember(images) { mutableStateOf(QuestionImageLightboxState()) }
-    var whitePlate by remember { mutableStateOf(true) }
-    var inverted by remember { mutableStateOf(false) }
+    var whitePlate by remember { mutableStateOf(initialWhitePlate ?: persistedPrefs.whitePlate) }
+    var inverted by remember { mutableStateOf(initialInverted ?: persistedPrefs.inverted) }
+    val updateAppearance: (Boolean, Boolean) -> Unit = { plate, inv ->
+        if (onAppearanceChange != null) onAppearanceChange(plate, inv)
+        else com.yiqiu.shirohaquiz.state.QuestionImageComparePrefsStore.saveAppearance(appContext, plate, inv)
+    }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val current = images[index.coerceIn(images.indices)]
@@ -308,8 +339,14 @@ fun QuestionImageLightboxContent(
                     label = if (whitePlate) "白底" else "深底",
                     tag = "lightbox_plate",
                     selected = whitePlate
-                ) { whitePlate = !whitePlate }
-                LightboxAction("反色", "lightbox_invert", selected = inverted) { inverted = !inverted }
+                ) {
+                    whitePlate = !whitePlate
+                    updateAppearance(whitePlate, inverted)
+                }
+                LightboxAction("反色", "lightbox_invert", selected = inverted) {
+                    inverted = !inverted
+                    updateAppearance(whitePlate, inverted)
+                }
                 LightboxAction("关闭", "lightbox_close", onClick = onDismiss)
             }
 
@@ -411,7 +448,7 @@ private fun LightboxAction(
     }
 }
 
-private fun decodeSampledQuestionImage(path: String, maxDimension: Int): ImageBitmap? {
+internal fun decodeSampledQuestionImage(path: String, maxDimension: Int): ImageBitmap? {
     val file = File(path)
     if (!file.isFile) return null
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

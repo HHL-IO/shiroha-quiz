@@ -21,6 +21,7 @@ import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageAssetManager
 import com.yiqiu.shirohaquiz.util.LauncherIconSwitcher
 import com.yiqiu.shirohaquiz.util.SafeZipReader
 import com.yiqiu.shirohaquiz.security.AiApiKeyStore
@@ -822,7 +823,50 @@ object QuizRepository {
                 .putInt(KEY_QUESTION_ID_INTEGRITY_MIGRATION_VERSION, QUESTION_ID_INTEGRITY_MIGRATION_VERSION)
                 .apply()
         }
+        // 启动时保守回收超过 24 小时且无任何引用的历史草稿/导入残留图片（活跃草稿由注册表保护）。
+        runCatching { cleanupOrphanImages(context, minAgeMs = 24L * 60L * 60L * 1000L) }
     }
+
+    /** 汇总所有仍持有图片引用的位置（题库、错题、收藏、练习快照、学习记录、SharedPreferences JSON 与活跃草稿路径）。 */
+    private fun buildImageReferenceCorpus(context: Context): String {
+        val sb = StringBuilder()
+        fun appendQuestion(q: Question) {
+            q.images.forEach { sb.appendLine(it.localPath) }
+            sb.appendLine(q.question).appendLine(q.analysis).appendLine(q.commonAnalysis)
+            q.options.forEach { sb.appendLine(it.text) }
+            q.clozeItems.forEach { item ->
+                sb.appendLine(item.analysis)
+                item.options.forEach { opt -> sb.appendLine(opt.text) }
+            }
+        }
+        runCatching { sb.appendLine(banksToJson(banks)) }
+        banks.forEach { bank -> bank.questions.forEach(::appendQuestion) }
+        wrongBook.forEach { appendQuestion(it.question) }
+        favoriteQuestions.forEach { appendQuestion(it.question) }
+        studyRecords.forEach { record -> record.questionResults.forEach { appendQuestion(it.question) } }
+        practiceQuestions.forEach(::appendQuestion)
+        runCatching { savedRound?.toString()?.let { sb.appendLine(it) } }
+        runCatching {
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .all.values.forEach { value -> if (value is String) sb.appendLine(value) }
+        }
+        sb.appendLine(QuestionImageAssetManager.activeDraftImagePaths().joinToString("\n"))
+        return sb.toString()
+    }
+
+    fun scanOrphanImages(context: Context, minAgeMs: Long = 0L): QuestionImageAssetManager.OrphanScanResult =
+        QuestionImageAssetManager.scanOrphanFiles(
+            rootDir = QuestionImageAssetManager.questionAssetsRoot(context),
+            referenceCorpus = buildImageReferenceCorpus(context),
+            minAgeMs = minAgeMs
+        )
+
+    fun cleanupOrphanImages(context: Context, minAgeMs: Long = 0L): QuestionImageAssetManager.OrphanCleanupResult =
+        QuestionImageAssetManager.cleanupOrphanFiles(
+            rootDir = QuestionImageAssetManager.questionAssetsRoot(context),
+            referenceCorpus = buildImageReferenceCorpus(context),
+            minAgeMs = minAgeMs
+        )
 
     fun loadChapterPracticeSample(context: Context): String? {
         val bank = chapterPracticeSampleBank()
@@ -1081,6 +1125,8 @@ object QuizRepository {
         resetPracticeState()
         resetExam()
         persist()
+        // 删除题库后按引用差集回收不再被任何题库/错题/收藏/草稿引用的残留图片。
+        runCatching { cleanupOrphanImages(context, minAgeMs = 0L) }
     }
 
 
@@ -5800,7 +5846,12 @@ object QuizRepository {
                         .replace(Regex("[^A-Za-z0-9_.-]"), "_")
                         .take(96)
                         .ifBlank { "json_image_${index + 1}" }
-                    val outFile = File(assetDir, "$safeImageId.${parsed.extension}")
+                    // 不同题目的 images 常复用 img_0001 等局部 id，文件名必须带题目前缀与序号避免互相覆盖。
+                    val safeQuestionId = question.id.ifBlank { "q" }
+                        .replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                        .take(48)
+                        .ifBlank { "q" }
+                    val outFile = File(assetDir, "${safeQuestionId}_${safeImageId}_$index.${parsed.extension}")
                     val saved = runCatching { outFile.writeBytes(parsed.bytes) }.isSuccess
                     if (saved) {
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

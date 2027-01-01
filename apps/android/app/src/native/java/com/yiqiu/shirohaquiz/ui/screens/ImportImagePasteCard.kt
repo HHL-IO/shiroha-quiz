@@ -27,6 +27,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -52,8 +56,11 @@ internal fun ImportImagePasteCard(
     onDropPending: (String) -> Unit,
     onClearDrafts: () -> Unit,
     onRefreshStorage: () -> Unit,
+    onLoadDemoBank: (() -> Unit)? = null,
+    onCleanupOrphans: (() -> QuestionImageAssetManager.OrphanCleanupResult)? = null,
     enabled: Boolean = true
 ) {
+    var cleanupFeedback by remember { mutableStateOf<String?>(null) }
     GlassCard {
         Column(Modifier.fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -70,9 +77,44 @@ internal fun ImportImagePasteCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = onRefreshStorage, enabled = enabled) {
-                    Text("本地图片 ${formatImageBytes(storageStats.imageBytes)} · ${storageStats.imageCount} 张",
-                        style = MaterialTheme.typography.labelMedium)
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = onRefreshStorage, enabled = enabled) {
+                        Text("本地图片 ${formatImageBytes(storageStats.imageBytes)} · ${storageStats.imageCount} 张",
+                            style = MaterialTheme.typography.labelMedium)
+                    }
+                    if (onCleanupOrphans != null) {
+                        TextButton(
+                            onClick = {
+                                val result = onCleanupOrphans.invoke()
+                                onRefreshStorage()
+                                cleanupFeedback = if (result.deletedCount > 0) {
+                                    "已清理 ${result.deletedCount} 张未引用图片，释放 ${formatImageBytes(result.reclaimedBytes)}"
+                                } else {
+                                    "当前没有可回收的未引用图片"
+                                }
+                            },
+                            enabled = enabled,
+                            modifier = Modifier.testTag("import_cleanup_orphans")
+                        ) {
+                            Text("清理未引用图片", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+            cleanupFeedback?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("import_cleanup_orphans_result"))
+            }
+            if (onLoadDemoBank != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onLoadDemoBank,
+                    enabled = enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("import_load_image_demo_bank")
+                ) {
+                    Text("一键加载图文测试题库（5 题内置样例）")
                 }
             }
             Spacer(Modifier.height(4.dp))

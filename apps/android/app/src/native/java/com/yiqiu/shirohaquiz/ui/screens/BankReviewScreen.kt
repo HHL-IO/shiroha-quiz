@@ -51,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,6 +119,9 @@ fun BankReviewScreen(
     var showDeleteQuestionConfirm by rememberSaveable(bank.id) { mutableStateOf(false) }
     var showInsertQuestionMenu by rememberSaveable(bank.id) { mutableStateOf(false) }
     var imageError by remember(bank.id) { mutableStateOf<String?>(null) }
+    var pasteFeedback by remember(bank.id) { mutableStateOf<String?>(null) }
+    var pasteFeedbackWarn by remember(bank.id) { mutableStateOf(false) }
+    var pasteFeedbackField by remember(bank.id) { mutableStateOf<String?>(null) }
     val stagedImageDir = remember(bank.id) {
         File(context.filesDir, "review_images/${UUID.randomUUID()}").apply { mkdirs() }
     }
@@ -327,6 +331,21 @@ fun BankReviewScreen(
             val visiblePosition = visibleIndices.indexOf(safeIndex).takeIf { it >= 0 } ?: 0
             val anomalyIndices = editableQuestions.indices.filter { index ->
                 bankQuestionMatchesFilter(editableQuestions[index], BankReviewFilter.ANOMALY)
+            }
+
+            fun applyEditorPaste(intoStem: Boolean, result: EditorPasteResult) {
+                val idx = editableQuestions.indexOfFirst { it.id == question.id }.takeIf { it >= 0 } ?: safeIndex
+                val target = editableQuestions[idx]
+                val mergedImages = (target.images + result.addedImages).mapIndexed { i, img -> img.copy(order = i) }
+                editableQuestions[idx] = if (intoStem) {
+                    target.copy(question = result.updatedText, images = mergedImages)
+                } else {
+                    target.copy(analysis = result.updatedText, images = mergedImages)
+                }
+                result.addedImages.forEach { stagedImagePaths += it.localPath }
+                pasteFeedback = result.message
+                pasteFeedbackWarn = result.warning
+                pasteFeedbackField = if (intoStem) "stem" else "analysis"
             }
 
             fun insertQuestion(position: InsertQuestionPosition) {
@@ -541,6 +560,28 @@ fun BankReviewScreen(
                     label = { Text("题干") },
                     textStyle = MaterialTheme.typography.bodyLarge
                 )
+                EditorPasteButton(
+                    fieldLabel = "题干",
+                    tag = "bank_review_paste_stem",
+                    onPaste = {
+                        EditorImagePasteSupport.pasteClipboard(
+                            context = context,
+                            targetDir = stagedImageDir,
+                            currentText = question.question,
+                            otherText = question.analysis,
+                            existingImages = question.images
+                        )
+                    },
+                    onResult = { applyEditorPaste(intoStem = true, result = it) }
+                )
+                if (pasteFeedbackField == "stem" && pasteFeedback != null) {
+                    Text(
+                        pasteFeedback.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (pasteFeedbackWarn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("bank_review_paste_feedback")
+                    )
+                }
             }
 
             GlassCard {
@@ -756,6 +797,28 @@ fun BankReviewScreen(
                     label = { Text("解析") },
                     textStyle = MaterialTheme.typography.bodyMedium
                 )
+                EditorPasteButton(
+                    fieldLabel = "解析",
+                    tag = "bank_review_paste_analysis",
+                    onPaste = {
+                        EditorImagePasteSupport.pasteClipboard(
+                            context = context,
+                            targetDir = stagedImageDir,
+                            currentText = question.analysis,
+                            otherText = question.question,
+                            existingImages = question.images
+                        )
+                    },
+                    onResult = { applyEditorPaste(intoStem = false, result = it) }
+                )
+                if (pasteFeedbackField == "analysis" && pasteFeedback != null) {
+                    Text(
+                        pasteFeedback.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (pasteFeedbackWarn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("bank_review_paste_feedback")
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 AiAnalysisFillPanel(
                     question = question,
