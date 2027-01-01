@@ -64,6 +64,7 @@ import com.yiqiu.shirohaquiz.ui.text.InlineCodeKind
 import com.yiqiu.shirohaquiz.ui.text.InlineBlankSupport
 import com.yiqiu.shirohaquiz.ui.text.JavaCodeFormatter
 import com.yiqiu.shirohaquiz.ui.text.LatexSegmenter
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
 import com.yiqiu.shirohaquiz.ui.text.RichTextSegment
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 
@@ -86,7 +87,9 @@ fun CodeRichText(
     fontWeight: FontWeight? = null,
     maxLines: Int = Int.MAX_VALUE,
     inOption: Boolean = false,
-    inlineBlank: InlineBlankUiState? = null
+    inlineBlank: InlineBlankUiState? = null,
+    imageSlots: Map<String, String> = emptyMap(),
+    imageContent: (@Composable (String) -> Unit)? = null
 ) {
     val autoDetect = QuizRepository.codeBlockAutoFormatEnabled
     val segments = remember(text, autoDetect, inlineBlank?.plan) {
@@ -94,7 +97,7 @@ fun CodeRichText(
     }
     val hasCode = remember(segments) { segments.any { it is RichTextSegment.Code } }
 
-    if (!hasCode && inlineBlank == null) {
+    if (!hasCode && inlineBlank == null && (imageSlots.isEmpty() || imageContent == null)) {
         MathText(
             text = text,
             modifier = modifier,
@@ -132,7 +135,22 @@ fun CodeRichText(
         for (segment in segments) {
             when (segment) {
                 is RichTextSegment.Prose -> {
-                    if (inlineBlank != null && localTexts != null && InlineBlankSupport.sentinelRegex.containsMatchIn(segment.text)) {
+                    if (imageSlots.isNotEmpty() && imageContent != null) {
+                        ProseWithInlineImages(
+                            text = segment.text,
+                            imageSlots = imageSlots,
+                            imageContent = imageContent,
+                            inlineBlank = inlineBlank,
+                            localTexts = localTexts,
+                            focusRequesters = focusRequesters,
+                            style = style,
+                            color = color,
+                            resolvedColor = resolvedColor,
+                            fontWeight = fontWeight,
+                            maxLines = maxLines,
+                            isDark = isDark
+                        )
+                    } else if (inlineBlank != null && localTexts != null && InlineBlankSupport.sentinelRegex.containsMatchIn(segment.text)) {
                         InlineBlankProseText(
                             text = segment.text,
                             state = inlineBlank,
@@ -185,6 +203,112 @@ fun CodeRichText(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProseWithInlineImages(
+    text: String,
+    imageSlots: Map<String, String>,
+    imageContent: @Composable (String) -> Unit,
+    inlineBlank: InlineBlankUiState?,
+    localTexts: MutableMap<Int, String>?,
+    focusRequesters: List<FocusRequester>,
+    style: TextStyle,
+    color: Color,
+    resolvedColor: Color,
+    fontWeight: FontWeight?,
+    maxLines: Int,
+    isDark: Boolean
+) {
+    val hits = QuestionImageProtocol.sentinelRegex.findAll(text).toList()
+    if (hits.isEmpty()) {
+        PlainProseSegment(
+            text = text,
+            inlineBlank = inlineBlank,
+            localTexts = localTexts,
+            focusRequesters = focusRequesters,
+            style = style,
+            color = color,
+            resolvedColor = resolvedColor,
+            fontWeight = fontWeight,
+            maxLines = maxLines,
+            isDark = isDark
+        )
+        return
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var cursor = 0
+        for (hit in hits) {
+            if (hit.range.first > cursor) {
+                PlainProseSegment(
+                    text = text.substring(cursor, hit.range.first).trimEnd(),
+                    inlineBlank = inlineBlank,
+                    localTexts = localTexts,
+                    focusRequesters = focusRequesters,
+                    style = style,
+                    color = color,
+                    resolvedColor = resolvedColor,
+                    fontWeight = fontWeight,
+                    maxLines = maxLines,
+                    isDark = isDark
+                )
+            }
+            val markerId = imageSlots[hit.value]
+            if (!markerId.isNullOrBlank()) imageContent(markerId)
+            cursor = hit.range.last + 1
+        }
+        if (cursor < text.length) {
+            PlainProseSegment(
+                text = text.substring(cursor).trimStart(),
+                inlineBlank = inlineBlank,
+                localTexts = localTexts,
+                focusRequesters = focusRequesters,
+                style = style,
+                color = color,
+                resolvedColor = resolvedColor,
+                fontWeight = fontWeight,
+                maxLines = maxLines,
+                isDark = isDark
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlainProseSegment(
+    text: String,
+    inlineBlank: InlineBlankUiState?,
+    localTexts: MutableMap<Int, String>?,
+    focusRequesters: List<FocusRequester>,
+    style: TextStyle,
+    color: Color,
+    resolvedColor: Color,
+    fontWeight: FontWeight?,
+    maxLines: Int,
+    isDark: Boolean
+) {
+    if (text.isBlank()) return
+    if (inlineBlank != null && localTexts != null && InlineBlankSupport.sentinelRegex.containsMatchIn(text)) {
+        InlineBlankProseText(
+            text = text,
+            state = inlineBlank,
+            localTexts = localTexts,
+            focusRequesters = focusRequesters,
+            style = style,
+            color = resolvedColor,
+            fontWeight = fontWeight,
+            isDark = isDark
+        )
+    } else {
+        MathText(
+            text = text,
+            modifier = Modifier.fillMaxWidth(),
+            style = style,
+            color = color,
+            fontWeight = fontWeight,
+            maxLines = maxLines
+        )
     }
 }
 

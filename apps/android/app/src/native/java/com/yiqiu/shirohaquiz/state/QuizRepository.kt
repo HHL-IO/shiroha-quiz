@@ -5736,6 +5736,7 @@ object QuizRepository {
         if (!rawQuestion.contains("data:image/", ignoreCase = true)) return question
 
         var nextOrder = (question.images.maxOfOrNull { it.order } ?: question.images.size) + 1
+        val allocatedIds = question.images.map { it.id }.toMutableList()
         val addedImages = mutableListOf<QuestionImage>()
         val cleanedQuestion = embeddedDataImageRegex.replace(rawQuestion) { match ->
             val alt = match.groupValues[1].ifBlank { "题目图片$nextOrder" }
@@ -5747,17 +5748,19 @@ object QuizRepository {
             } else {
                 val ext = imageExtensionForMimeSuffix(mimeSuffix)
                 val safeQuestionId = question.id.ifBlank { "question" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-                val imageId = "web_${safeQuestionId}_${nextOrder}_${System.currentTimeMillis()}"
+                val fileName = "web_${safeQuestionId}_${nextOrder}_${System.currentTimeMillis()}"
                     .replace(Regex("[^A-Za-z0-9_.-]"), "_")
                     .take(96)
-                val outFile = File(assetDir, "$imageId.$ext")
+                val markerId = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.nextImageId(allocatedIds, "")
+                allocatedIds.add(markerId)
+                val outFile = File(assetDir, "$fileName.$ext")
                 val saved = runCatching { outFile.writeBytes(bytes) }.isSuccess
                 if (saved) {
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     addedImages.add(
                         QuestionImage(
-                            id = imageId,
+                            id = markerId,
                             localPath = outFile.absolutePath,
                             sourceName = "$alt.$ext",
                             order = nextOrder,
@@ -5767,7 +5770,7 @@ object QuizRepository {
                         )
                     )
                     nextOrder++
-                    "\n【$alt】\n"
+                    "\n${com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.formatMarker(markerId)}\n"
                 } else {
                     "【$alt】"
                 }

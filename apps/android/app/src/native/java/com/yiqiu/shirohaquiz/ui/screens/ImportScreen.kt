@@ -11,6 +11,8 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.content.ClipData
+import android.content.ClipboardManager as SystemClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -123,7 +125,11 @@ import com.yiqiu.shirohaquiz.importer.model.Option
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.importer.assets.QuestionImageBinder
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageAssetManager
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageMarker
 import com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
+import java.io.File
 import com.yiqiu.shirohaquiz.document.DocumentImageBinding
 import com.yiqiu.shirohaquiz.document.DocumentRecognitionManager
 import com.yiqiu.shirohaquiz.document.DocumentImportTarget
@@ -186,6 +192,12 @@ internal fun ImportScreen(
     var ocrImportActive by sourceDraft.ocrImportActive
     var selectedFileName by sourceDraft.selectedFileName
     var selectedAnswerFileName by sourceDraft.selectedAnswerFileName
+    var pasteDraftImages by remember { mutableStateOf<List<QuestionImportAssetExtractor.ExtractedImportImage>>(emptyList()) }
+    var pastePendingImages by remember { mutableStateOf<List<QuestionImageProtocol.PendingImage>>(emptyList()) }
+    var pasteSessionDir by remember { mutableStateOf<File?>(null) }
+    var activePendingFillId by remember { mutableStateOf<String?>(null) }
+    var remoteFetchEnabled by rememberSaveable { mutableStateOf(false) }
+    var pasteStorageStats by remember { mutableStateOf(QuestionImageAssetManager.measureStorage(context)) }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
     var editableQuestions by remember { mutableStateOf<List<Question>>(emptyList()) }
     var bankSelection by remember { mutableStateOf<BankImportSelection?>(null) }
@@ -291,7 +303,14 @@ internal fun ImportScreen(
         aiTaskSheetModeName = null
         aiBatchState = null
         aiStopRequested = false
-        if (clearImages) { importedImages = emptyList(); importedImageAssignments = emptyMap(); ocrImportActive = false }
+        if (clearImages) {
+            importedImages = emptyList()
+            importedImageAssignments = emptyMap()
+            ocrImportActive = false
+            pasteDraftImages = emptyList()
+            pastePendingImages = emptyList()
+            pasteSessionDir = null
+        }
     }
 
     LaunchedEffect(ocrImportDraft?.id) {
@@ -314,6 +333,138 @@ internal fun ImportScreen(
         }
         isStatusWarn = draft.hasImageReferences
         onOcrImportDraftConsumed(draft.id)
+    }
+
+    fun ensurePasteSessionDir(): File {
+        val existing = pasteSessionDir
+        if (existing != null && existing.isDirectory) return existing
+        return QuestionImageAssetManager.newSessionDir(context).also { pasteSessionDir = it }
+    }
+
+    fun appendToRawText(addition: String) {
+        if (addition.isBlank()) return
+        rawText = if (rawText.isBlank()) addition else rawText.trimEnd() + "\n" + addition.trimStart()
+    }
+
+    fun ingestImageBytes(bytes: ByteArray, sourceName: String, preferredId: String? = null): String? {
+        val id = preferredId ?: QuestionImageAssetManager.nextId(importedImages, rawText)
+        val ingested = QuestionImageAssetManager.ingest(
+            context, bytes, sourceName, id, importedImages, ensurePasteSessionDir()
+        ) ?: return null
+        importedImages = importedImages + ingested.entry
+        pasteDraftImages = pasteDraftImages + ingested.entry
+        pasteStorageStats = QuestionImageAssetManager.measureStorage(context)
+        return QuestionImageProtocol.formatMarker(id)
+    }
+
+    fun fillPendingImage(pendingId: String, bytes: ByteArray, sourceName: String) {
+        if (ingestImageBytes(bytes, sourceName, pendingId) == null) return
+        pastePendingImages = pastePendingImages.filterNot { it.id.equals(pendingId, ignoreCase = true) }
+        statusText = "已补全 $pendingId 的待补图，解析时自动按原位标记绑定。"
+        isStatusWarn = pastePendingImages.isNotEmpty()
+    }
+
+    fun systemClipboard(): ClipData? = runCatching {
+        (context.getSystemService(Context.CLIPBOARD_SERVICE) as? SystemClipboardManager)?.primaryClip
+    }.getOrNull()
+
+    fun readClipboardImage(): Pair<ByteArray, String>? {
+        val clip = systemClipboard() ?: return null
+        for (i in 0 until clip.itemCount) {
+            val uri = clip.getItemAt(i).uri ?: continue
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+            if (!mime.startsWith("image/")) continue
+            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes != null && bytes.isNotEmpty()) return bytes to "paste_image_${i + 1}.png"
+        }
+        return null
+    }
+
+    fun handlePaste() {
+        if (isImportBusy) return
+        val image = readClipboardImage()
+        if (image != null) {
+            val targetId = pastePendingImages.firstOrNull()?.id
+            if (targetId != null) {
+                fillPendingImage(targetId, image.first, image.second)
+            } else {
+                val marker = ingestImageBytes(image.first, image.second)
+                if (marker != null) {
+                    appendToRawText(marker)
+                    statusText = "已粘贴截图并插入 $marker，点击「开始解析」自动绑定。"
+                    isStatusWarn = false
+                } else {
+                    statusText = "截图读取失败，请改用「选择图片插入」。"
+                    isStatusWarn = true
+                }
+            }
+            return
+        }
+        val html = systemClipboard()?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.htmlText
+        if (!html.isNullOrBlank() && QuestionImageProtocol.hasRichHtmlStructure(html)) {
+            val converted = QuestionImageProtocol.convertRichHtmlToStructuredText(
+                html,
+                existingIds = importedImages.mapNotNull { QuestionImageMarker.markerId(it.marker) },
+                existingText = rawText
+            )
+            val newPending = mutableListOf<QuestionImageProtocol.PendingImage>()
+            converted.inlineImages.forEach { inline ->
+                val bytes = QuestionImageAssetManager.decodeDataUri(inline.src)
+                if (bytes != null) ingestImageBytes(bytes, "${inline.alt}.png", inline.id)
+            }
+            converted.pendingImages.forEach { pending ->
+                val bytes = if (remoteFetchEnabled) QuestionImageAssetManager.fetchRemoteImage(pending.src) else null
+                if (bytes != null) ingestImageBytes(bytes, "${pending.alt}.png", pending.id)
+                else newPending += pending
+            }
+            appendToRawText(converted.text)
+            pastePendingImages = pastePendingImages + newPending
+            statusText = "已转换网页富文本：${converted.tableCount} 个表格、${converted.inputCount} 个空位、${converted.imageCount} 张图" +
+                if (newPending.isNotEmpty()) "，其中 ${newPending.size} 张外链待补图（点选补全或开启自动抓取）。" else "。"
+            isStatusWarn = newPending.isNotEmpty()
+            return
+        }
+        statusText = "剪贴板中没有可识别的图片或富文本 HTML。可先在 PTA / 超星 / 智慧树页面复制题目，或截图后粘贴。"
+        isStatusWarn = true
+    }
+
+    fun clearPasteDrafts() {
+        var nextText = rawText
+        (importedImages.mapNotNull { QuestionImageMarker.markerId(it.marker) } + pastePendingImages.map { it.id })
+            .distinct()
+            .forEach { nextText = QuestionImageProtocol.removeMarkerById(nextText, it) }
+        rawText = nextText
+        clearParsedResult(clearImages = true)
+        statusText = "已清空粘贴草稿图片。"
+        isStatusWarn = false
+    }
+
+    val pasteImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        var added = 0
+        val requestedPendingId = activePendingFillId
+        activePendingFillId = null
+        uris.forEach { uri ->
+            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) return@forEach
+            val name = uri.lastPathSegment?.takeIf { it.contains('.') } ?: "pasted_image.png"
+            val pendingId = requestedPendingId ?: pastePendingImages.firstOrNull()?.id
+            if (pendingId != null) {
+                fillPendingImage(pendingId, bytes, name)
+            } else {
+                val marker = ingestImageBytes(bytes, name)
+                if (marker != null) {
+                    appendToRawText(marker)
+                    added++
+                }
+            }
+        }
+        if (added > 0) {
+            statusText = "已插入 $added 张图片锚点，点击「开始解析」自动绑定。"
+            isStatusWarn = false
+        }
     }
 
     fun applyParsedResult(result: ImportResult) {
@@ -1198,6 +1349,28 @@ internal fun ImportScreen(
                 )
             }
         }
+
+            Spacer(Modifier.height(12.dp))
+            ImportImagePasteCard(
+                draftCount = pasteDraftImages.size,
+                pendingImages = pastePendingImages,
+                storageStats = pasteStorageStats,
+                remoteFetchEnabled = remoteFetchEnabled,
+                onRemoteFetchToggle = { remoteFetchEnabled = it },
+                onPaste = ::handlePaste,
+                onPickImages = { pasteImagePicker.launch("image/*") },
+                onFillPending = { pendingId ->
+                    activePendingFillId = pendingId
+                    pasteImagePicker.launch("image/*")
+                },
+                onDropPending = { pendingId ->
+                    rawText = QuestionImageProtocol.removeMarkerById(rawText, pendingId)
+                    pastePendingImages = pastePendingImages.filterNot { it.id.equals(pendingId, ignoreCase = true) }
+                },
+                onClearDrafts = ::clearPasteDrafts,
+                onRefreshStorage = { pasteStorageStats = QuestionImageAssetManager.measureStorage(context) },
+                enabled = !isImportBusy
+            )
 
             val generalStatusText = statusText.takeIf { it.isNotBlank() && !shouldShowAiStatusInImport(it) }
             if (generalStatusText != null && (isStatusWarn || !isImportBusy)) {

@@ -1596,7 +1596,7 @@ fun PracticeScreen(
                     null
                 } else {
                     InlineBlankSupport.prepareInlineBlanks(
-                        rawText = question.question,
+                        rawText = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.maskMarkers(question.question).text,
                         expectedCount = expectedCount,
                         autoDetectCode = autoFormatCode,
                         mathRenderingActive = BuildConfig.MATH_RENDERING_ENABLED
@@ -1665,8 +1665,10 @@ fun PracticeScreen(
                     else if (isBatchBeforeSubmit && QuizRepository.practiceBatchAutoNextEnabled)
                         scheduleBatchAutoNextAfterSelect(currentSessionKey, QuizRepository.practiceIndex)
                 }
-            } else CodeRichText(
+            } else com.yiqiu.shirohaquiz.ui.components.QuestionRichContent(
                 text = question.question,
+                images = question.images,
+                excludeText = question.analysis,
                 modifier = (if (QuizRepository.screenReaderAssistEnabled) {
                     Modifier.semantics {
                         liveRegion = LiveRegionMode.Polite
@@ -1680,14 +1682,10 @@ fun PracticeScreen(
                     lineHeight = QuizRepository.questionLineHeightSp().sp
                 ),
                 fontWeight = FontWeight.SemiBold,
-                inlineBlank = inlineBlankState
+                inlineBlank = inlineBlankState,
+                maxPreviewHeight = 360.dp,
+                showMeta = true
             )
-            if (question.images.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "images")) {
-                QuestionImagesBlock(question.images, maxPreviewHeight = 360.dp, showMeta = true)
-                }
-            }
             Spacer(Modifier.height(18.dp))
 
             when (question.type) {
@@ -2157,10 +2155,15 @@ fun PracticeScreen(
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(4.dp))
-                AnalysisRichText(
+                com.yiqiu.shirohaquiz.ui.components.QuestionRichContent(
                     text = formattedAnalysis,
+                    images = question.images,
+                    excludeText = question.question,
+                    modifier = Modifier.fillMaxWidth(),
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 23.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxPreviewHeight = 320.dp,
+                    showMeta = false
                 )
                 if (canShowSingleQuestionAiAnalysis) {
                     Spacer(Modifier.height(14.dp))

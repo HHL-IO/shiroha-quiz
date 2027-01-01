@@ -882,7 +882,7 @@ private fun ActiveExamPanel(
                 null
             } else {
                 InlineBlankSupport.prepareInlineBlanks(
-                    rawText = examQuestion.question,
+                    rawText = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.maskMarkers(examQuestion.question).text,
                     expectedCount = expectedCount,
                     autoDetectCode = examAutoFormatCode,
                     mathRenderingActive = BuildConfig.MATH_RENDERING_ENABLED
@@ -917,22 +917,20 @@ private fun ActiveExamPanel(
                 com.yiqiu.shirohaquiz.ui.util.HapticFeedbackHelper.triggerOptionSelectionHaptic(examContext, examView)
                 QuizRepository.toggleExamAnswer(key, false)
             }
-        } else CodeRichText(
+        } else com.yiqiu.shirohaquiz.ui.components.QuestionRichContent(
             text = examQuestion.question,
+            images = examQuestion.images,
+            excludeText = examQuestion.analysis,
             modifier = Modifier.questionInkLayer(questionInk, "stem"),
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = QuizRepository.questionFontSizeSp().sp,
                 lineHeight = QuizRepository.questionLineHeightSp().sp
             ),
             fontWeight = FontWeight.SemiBold,
-            inlineBlank = examBlankState
+            inlineBlank = examBlankState,
+            maxPreviewHeight = 360.dp,
+            showMeta = true
         )
-        if (examQuestion.images.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            Box(modifier = Modifier.fillMaxWidth().questionInkLayer(questionInk, "images")) {
-            QuestionImagesBlock(examQuestion.images, maxPreviewHeight = 360.dp, showMeta = true)
-            }
-        }
         Spacer(Modifier.height(22.dp))
 
         when (examQuestion.type) {

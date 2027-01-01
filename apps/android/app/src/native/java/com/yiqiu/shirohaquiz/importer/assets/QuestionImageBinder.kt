@@ -2,11 +2,19 @@ package com.yiqiu.shirohaquiz.importer.assets
 
 import com.yiqiu.shirohaquiz.importer.model.ImportResult
 import com.yiqiu.shirohaquiz.importer.model.ImportWarning
-import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.OptionPictures
+import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.importer.model.WarningLevel
+import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
 
+/**
+ * 将导入assets中的图片绑定到题目。
+ *
+ * 与 Web Plus 图文协议对齐：题干与解析中的 `[[SHIROHA_IMAGE:id]]` 原位保留，
+ * `images` 仅存一份资产；选项图仍以 OptionPictures 内嵌在选项文本中并清理选项 marker。
+ * 旧版无 marker 的题尾图由渲染层兜底展示，不改写原题干。
+ */
 object QuestionImageBinder {
     private val materialRangeRegex = Regex("""回答\s*(\d+)\s*[~～\-—至到]\s*(\d+)\s*题""")
 
@@ -35,11 +43,12 @@ object QuestionImageBinder {
                     OptionPictures.encode(file.readBytes(), mime)
                 }
                 val hint = if (urls.size < ids.size) " [图片需核对]" else ""
-                option.copy(text = OptionPictures.compose(cleanText(option.text) + hint, urls))
+                option.copy(text = OptionPictures.compose(cleanOptionText(option.text) + hint, urls))
             }
-            val body = QuestionImageMarker.idsIn(question.question) + QuestionImageMarker.idsIn(question.analysis)
+            val body = QuestionImageProtocol.extractMarkers(question.question).map { it.id } +
+                QuestionImageProtocol.extractMarkers(question.analysis).map { it.id }
             val questionImages = markers.filter { it !in optionIds || it in body }.mapNotNull { markerToImage[it] }
-            cleanQuestionMarkers(question).copy(options = options).let { cleaned ->
+            canonicalizeMarkers(question).copy(options = options).let { cleaned ->
                 if (questionImages.isEmpty()) cleaned else cleaned.copy(images = mergeImages(cleaned.images, questionImages))
             }
         }.toMutableList()
@@ -85,19 +94,15 @@ object QuestionImageBinder {
         }.distinct()
     }
 
-    private fun cleanQuestionMarkers(question: Question): Question {
-        return question.copy(
-            question = cleanText(question.question),
-            analysis = cleanText(question.analysis)
-        )
-    }
+    /** 仅统一 marker 括号写法，不删除题干/解析中的原位锚点。 */
+    private fun canonicalizeMarkers(question: Question): Question = question.copy(
+        question = QuestionImageProtocol.canonicalize(question.question),
+        analysis = QuestionImageProtocol.canonicalize(question.analysis)
+    )
 
-    private fun cleanText(text: String): String {
-        return text
-            .let(QuestionImageMarker::removeAll)
-            .replace(Regex("""\n{3,}"""), "\n\n")
-            .trim()
-    }
+    private fun cleanOptionText(text: String): String = QuestionImageMarker.removeAll(text)
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
 
     private fun mergeImages(existing: List<QuestionImage>, incoming: List<QuestionImage>): List<QuestionImage> {
         return (existing + incoming).distinctBy { it.localPath }
