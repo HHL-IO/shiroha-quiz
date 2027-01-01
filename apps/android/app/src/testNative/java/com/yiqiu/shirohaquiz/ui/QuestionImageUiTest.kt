@@ -1,6 +1,9 @@
 package com.yiqiu.shirohaquiz.ui
 
 import android.os.Looper
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.BroadcastFrameClock
@@ -16,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.ui.components.QuestionImageLightboxContent
+import com.yiqiu.shirohaquiz.ui.components.trimQuestionImageWhitespace
 import com.yiqiu.shirohaquiz.ui.components.QuestionRichContent
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaQuizTheme
 import kotlinx.coroutines.CoroutineScope
@@ -120,6 +124,29 @@ class QuestionImageUiTest {
     }
 
     @Test
+    fun floatingImageCanBeHiddenWithoutLeakingMarkersOrMetadata() {
+        val img = pngImage("img_hidden")
+        withComposeContent({
+            ShirohaQuizTheme {
+                QuestionRichContent(
+                    text = "看图 [[SHIROHA_IMAGE:img_hidden]] 继续作答",
+                    images = listOf(img),
+                    showImages = false,
+                    showMeta = false
+                )
+            }
+        }) { scope ->
+            assertFalse(scope.tags().any { it.startsWith("question_inline_image_") })
+            assertFalse(scope.tags().any { it.startsWith("question_tail_image_") })
+            val text = scope.texts().joinToString("\n")
+            assertTrue(text.contains("看图"))
+            assertTrue(text.contains("继续作答"))
+            assertFalse(text.contains("SHIROHA_IMAGE"))
+            assertFalse(text.contains("1×1"))
+        }
+    }
+
+    @Test
     fun missingMarkerShowsErrorChipInsteadOfRawMarker() {
         withComposeContent({
             ShirohaQuizTheme {
@@ -171,6 +198,54 @@ class QuestionImageUiTest {
             scope.click("lightbox_close")
             assertTrue("Close button must invoke onDismiss", dismissed)
         }
+    }
+
+    @Test
+    fun longPressImageShowsMetadataSaveAndShareActions() {
+        val img = pngImage("img_long_press")
+        withComposeContent({
+            ShirohaQuizTheme {
+                QuestionImageLightboxContent(images = listOf(img), startIndex = 0, onDismiss = {})
+            }
+        }) { scope ->
+            assertFalse("Image details stay hidden until long press", "lightbox_image_actions" in scope.tags())
+            scope.longClick("lightbox_image")
+            assertTrue("Long press should show image details", "lightbox_image_actions" in scope.tags())
+            assertTrue("Save action should be available", "lightbox_save" in scope.tags())
+            assertTrue("Share action should be available", "lightbox_share" in scope.tags())
+        }
+    }
+
+    @Test
+    fun tappingLightboxBlankAreaDismissesIt() {
+        val img = pngImage("img_backdrop")
+        var dismissed = false
+        withComposeContent({
+            ShirohaQuizTheme {
+                QuestionImageLightboxContent(
+                    images = listOf(img),
+                    startIndex = 0,
+                    onDismiss = { dismissed = true }
+                )
+            }
+        }) { scope ->
+            scope.click("lightbox_backdrop")
+            assertTrue("Tap on the blank viewing area should close the lightbox", dismissed)
+        }
+    }
+
+    @Test
+    fun displayImageTrimsLargeWhiteMarginsWithoutMutatingSource() {
+        val source = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.WHITE)
+        Canvas(source).drawRect(110f, 55f, 290f, 145f, Paint().apply { color = android.graphics.Color.BLACK })
+
+        val trimmed = trimQuestionImageWhitespace(source)
+
+        assertTrue("Large side margins should be trimmed for display", trimmed.width < source.width * 0.7f)
+        assertTrue(trimmed.height < source.height * 0.7f)
+        assertEquals("Original image remains intact", 400, source.width)
+        assertEquals("Original image remains intact", 200, source.height)
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -242,7 +317,8 @@ class QuestionImageUiTest {
         }
 
         private fun nodeByTag(tag: String): SemanticsNode =
-            collectNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            collectNodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                ?: error("Missing semantics tag $tag in ${tags()}")
 
         fun tagText(tag: String): String {
             val node = nodeByTag(tag)
@@ -254,8 +330,18 @@ class QuestionImageUiTest {
         fun isSelected(tag: String): Boolean = nodeByTag(tag).config.getOrNull(SemanticsProperties.Selected) == true
 
         fun click(tag: String) {
-            val node = nodeByTag(tag)
+            val node = collectNodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                ?: error("Missing click node $tag in ${tags()}")
             node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+                ?: error("Node $tag has no click action: ${node.config}")
+            pump()
+        }
+
+        fun longClick(tag: String) {
+            val node = collectNodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                ?: error("Missing long-click node $tag in ${tags()}")
+            node.config.getOrNull(SemanticsActions.OnLongClick)?.action?.invoke()
+                ?: error("Node $tag has no long-click action: ${node.config}")
             pump()
         }
     }

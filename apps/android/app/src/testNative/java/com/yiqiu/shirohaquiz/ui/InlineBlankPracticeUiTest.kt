@@ -82,6 +82,7 @@ class InlineBlankPracticeUiTest {
                 }
             }
             assertFalse("Should not render legacy bottom placeholder", texts.any { it.contains("请输入第1空答案") })
+            assertTrue("Empty inline blanks use a short numeric placeholder", texts.any { it == "1" })
 
             // Simulate typing into blank 0 (including trailing space to ensure spaces aren't swallowed)
             val input0 = nodes.first { it.config.getOrNull(SemanticsProperties.TestTag) == "inline_blank_input_0" }
@@ -97,7 +98,9 @@ class InlineBlankPracticeUiTest {
             pump()
 
             val postNodes = collectNodes()
+            val postTexts = postNodes.flatMap { it.config.getOrNull(SemanticsProperties.Text)?.map { text -> text.text }.orEmpty() }
             val postDescs = postNodes.mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("") }
+            assertFalse("Empty submitted blanks should be an empty red box, not '未填'", postTexts.any { it == "未填" })
             assertTrue("Expected blank 0 marked correct in $postDescs", postDescs.any { it.contains("第1空，答对") })
             assertTrue("Expected blank 1 marked wrong in $postDescs", postDescs.any { it.contains("第2空，答错") })
             assertTrue("Expected blank 2 marked empty in $postDescs", postDescs.any { it.contains("第3空，未填") })

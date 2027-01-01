@@ -591,6 +591,17 @@ fun PracticeScreen(
     LaunchedEffect(question?.id, QuestionImageCompareSupport.imageSetKey(stemPinImages), isPracticeRunning) {
         pinDockController.syncWithQuestion(if (isPracticeRunning) stemPinImages else emptyList())
     }
+    LaunchedEffect(showFloatPinDock, viewportSizePx, floatDockSizePx, currentDensity.density) {
+        if (showFloatPinDock) {
+            pinDockController.placeFloatDockAtRight(
+                containerW = viewportSizePx.width,
+                containerH = viewportSizePx.height,
+                dockW = floatDockSizePx.width,
+                dockH = floatDockSizePx.height,
+                density = currentDensity.density
+            )
+        }
+    }
 
     fun updateComparePrefs(transform: (QuestionImageComparePrefs) -> QuestionImageComparePrefs) {
         imageComparePrefs = transform(imageComparePrefs)
@@ -660,7 +671,7 @@ fun PracticeScreen(
             verticalArrangement = Arrangement.spacedBy(if (isLandscapeTwoPane) ShirohaSpacing.Xs else ShirohaSpacing.Lg)
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(if (isLandscapeTwoPane) 0.dp else ShirohaSpacing.Sm)) {
-                if (!isLandscapeTwoPane) {
+                if (!isLandscapeTwoPane && !showFloatPinDock) {
                     Text(
                         text = "Practice",
                         color = MaterialTheme.colorScheme.primary,
@@ -673,14 +684,18 @@ fun PracticeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "练习模式",
-                        modifier = Modifier.weight(1f),
-                        style = if (isLandscapeTwoPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (!showFloatPinDock) {
+                        Text(
+                            text = "练习模式",
+                            modifier = Modifier.weight(1f),
+                            style = if (isLandscapeTwoPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1802,7 +1817,8 @@ fun PracticeScreen(
                 fontWeight = FontWeight.SemiBold,
                 inlineBlank = inlineBlankState,
                 maxPreviewHeight = 360.dp,
-                showMeta = true,
+                showMeta = false,
+                showImages = !showFloatPinDock,
                 onPinImage = { startIdx ->
                     pinDockController.open(stemPinImages, startIdx)
                 }

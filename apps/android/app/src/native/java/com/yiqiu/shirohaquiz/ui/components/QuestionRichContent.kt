@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,6 +44,7 @@ fun QuestionRichContent(
     inlineBlank: InlineBlankUiState? = null,
     maxPreviewHeight: Dp = 360.dp,
     showMeta: Boolean = true,
+    showImages: Boolean = true,
     onPinImage: ((Int) -> Unit)? = null
 ) {
     val masked = remember(text) { QuestionImageProtocol.maskMarkers(text) }
@@ -79,6 +81,9 @@ fun QuestionRichContent(
             inlineBlank = inlineBlank,
             imageSlots = masked.slots,
             imageContent = if (masked.hasImages) { markerId ->
+                if (!showImages) {
+                    Spacer(Modifier.size(0.dp))
+                } else {
                 val resolved = QuestionImageProtocol.resolveImage(lookup, markerId)
                 if (resolved == null) {
                     Text(
@@ -99,10 +104,11 @@ fun QuestionRichContent(
                         onPin = onPinImage?.let { cb -> { cb(index) } }
                     )
                 }
+                }
             } else null
         )
 
-        if (tailImages.isNotEmpty()) {
+        if (showImages && tailImages.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             QuestionImagesBlock(
                 images = tailImages,

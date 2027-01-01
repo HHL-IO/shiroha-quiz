@@ -71,6 +71,7 @@ class QuestionPinDockController {
     // 外部通过 updateZoomState / setCollapsed 方法更新，避免属性 setter 与同名方法 JVM 签名冲突。
     var floatOffset by mutableStateOf(IntOffset(DEFAULT_FLOAT_X_DP, DEFAULT_FLOAT_Y_DP))
         private set
+    private var floatPositionInitialized = false
 
     fun open(targetImages: List<QuestionImage>, startIndex: Int = 0) {
         if (targetImages.isEmpty()) return
@@ -79,6 +80,7 @@ class QuestionPinDockController {
         index = startIndex.coerceIn(targetImages.indices)
         zoomState = QuestionImageLightboxState()
         collapsed = false
+        floatPositionInitialized = false
     }
 
     fun close() {
@@ -87,6 +89,7 @@ class QuestionPinDockController {
         index = 0
         zoomState = QuestionImageLightboxState()
         collapsed = false
+        floatPositionInitialized = false
     }
 
     fun toggleForQuestion(questionImages: List<QuestionImage>) {
@@ -149,6 +152,29 @@ class QuestionPinDockController {
         collapsed = value
     }
 
+    /** Place a newly opened float beside the question image instead of over the page heading. */
+    fun placeFloatDockAtRight(
+        containerW: Int,
+        containerH: Int,
+        dockW: Int,
+        dockH: Int,
+        density: Float
+    ) {
+        if (floatPositionInitialized || containerW <= 0 || containerH <= 0 || dockW <= 0 || dockH <= 0) return
+        val margin = (16.dp.value * density).roundToInt()
+        val preferredTop = (DEFAULT_FLOAT_Y_DP * density).roundToInt()
+        val (x, y) = QuestionImageCompareSupport.clampFloatOffset(
+            offsetX = (containerW - dockW - margin).toFloat(),
+            offsetY = preferredTop.toFloat(),
+            containerWidthPx = containerW,
+            containerHeightPx = containerH,
+            dockWidthPx = dockW,
+            dockHeightPx = dockH
+        )
+        floatOffset = IntOffset(x, y)
+        floatPositionInitialized = true
+    }
+
     fun moveFloatBy(dxPx: Float, dyPx: Float, containerW: Int, containerH: Int, dockW: Int, dockH: Int) {
         val (x, y) = QuestionImageCompareSupport.clampFloatOffset(
             offsetX = floatOffset.x + dxPx,
@@ -159,11 +185,12 @@ class QuestionPinDockController {
             dockHeightPx = dockH
         )
         floatOffset = IntOffset(x, y)
+        floatPositionInitialized = true
     }
 
     companion object {
-        const val DEFAULT_FLOAT_X_DP = 16
-        const val DEFAULT_FLOAT_Y_DP = 96
+        const val DEFAULT_FLOAT_X_DP = 0
+        const val DEFAULT_FLOAT_Y_DP = 156
     }
 }
 

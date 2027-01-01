@@ -204,16 +204,16 @@ internal fun rememberInlineBlankContents(
         val verdict = state.verdicts.getOrElse(blankIndex) { InlineBlankVerdict.NEUTRAL }
         val externalValue = state.values.getOrNull(blankIndex).orEmpty()
         val liveText = localTexts[blankIndex] ?: externalValue
-        val placeholderHint = if (totalCount == 1) "点击填写" else "第${blankIndex + 1}空"
+        val placeholderHint = (blankIndex + 1).toString()
         val displaySample = when (verdict) {
             InlineBlankVerdict.MASKED -> " ? "
             InlineBlankVerdict.REVEALED -> state.revealedAnswers.getOrNull(blankIndex).orEmpty().ifBlank { "未配置" }
             InlineBlankVerdict.CORRECT,
-            InlineBlankVerdict.WRONG -> externalValue.ifBlank { "未填" }
+            InlineBlankVerdict.WRONG -> externalValue
             InlineBlankVerdict.NEUTRAL -> if (state.enabled) {
                 liveText.ifEmpty { placeholderHint }
             } else {
-                externalValue.ifBlank { "未填" }
+                externalValue
             }
         }
         val measuredWidthPx = textMeasurer.measure(
@@ -298,7 +298,7 @@ private fun InlineBlankBox(
                 semDesc = "$blankLabel，答对：$displayText"
             }
             InlineBlankVerdict.WRONG -> {
-                displayText = externalValue.ifBlank { "未填" }
+                displayText = externalValue
                 bgColor = ShirohaColors.StateDangerSoft
                 borderColor = ShirohaColors.StateDanger
                 textColor = if (isMutedEmpty) ShirohaColors.StateDanger.copy(alpha = 0.78f) else ShirohaColors.StateDanger
@@ -319,7 +319,7 @@ private fun InlineBlankBox(
                 semDesc = "$blankLabel，参考答案：$displayText"
             }
             InlineBlankVerdict.NEUTRAL -> {
-                displayText = externalValue.ifBlank { "未填" }
+                displayText = externalValue
                 bgColor = if (inCodeBlock) {
                     if (isDark) Color(0xFF1E2228) else Color(0xFFFFFFFF)
                 } else {

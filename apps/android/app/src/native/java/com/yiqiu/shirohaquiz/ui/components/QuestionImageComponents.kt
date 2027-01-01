@@ -2,12 +2,15 @@ package com.yiqiu.shirohaquiz.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material3.Icon
@@ -31,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +65,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.widget.Toast
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
@@ -213,7 +223,7 @@ private fun QuestionImagePreview(
     }
 }
 
-/** 高清缩放灯箱：50%–500% 捏合/滚轮锚点缩放、有界平移、白底托盘、1:1、反色与多图翻页；外观偏好默认记忆。 */
+/** 高清缩放灯箱：侧边工具列、双指缩放/平移、白底/反色与多图翻页；长按图片显示信息及分享操作。 */
 @Composable
 fun QuestionImageLightbox(
     images: List<QuestionImage>,
@@ -240,6 +250,7 @@ fun QuestionImageLightbox(
 
 /** 灯箱主体内容（不含 Dialog 壳），便于在 Robolectric 中直接挂载测试。 */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun QuestionImageLightboxContent(
     images: List<QuestionImage>,
     startIndex: Int,
@@ -261,6 +272,8 @@ fun QuestionImageLightboxContent(
     var zoomState by remember(images) { mutableStateOf(QuestionImageLightboxState()) }
     var whitePlate by remember { mutableStateOf(initialWhitePlate ?: persistedPrefs.whitePlate) }
     var inverted by remember { mutableStateOf(initialInverted ?: persistedPrefs.inverted) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val actionScope = rememberCoroutineScope()
     val updateAppearance: (Boolean, Boolean) -> Unit = { plate, inv ->
         if (onAppearanceChange != null) onAppearanceChange(plate, inv)
         else com.yiqiu.shirohaquiz.state.QuestionImageComparePrefsStore.saveAppearance(appContext, plate, inv)
@@ -268,6 +281,7 @@ fun QuestionImageLightboxContent(
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val current = images[index.coerceIn(images.indices)]
+    var showImageActions by remember(current.localPath) { mutableStateOf(false) }
 
     val bitmap = remember(current.localPath) {
         decodeSampledQuestionImage(current.localPath, LIGHTBOX_MAX_DIMENSION)
@@ -290,76 +304,47 @@ fun QuestionImageLightboxContent(
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.94f))
             .testTag("question_image_lightbox")
-            .semantics { contentDescription = "图片放大查看" }
+            .semantics { contentDescription = "图片放大查看，点击空白关闭" }
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(onClick = onDismiss)
+        )
         Column(Modifier.fillMaxSize()) {
-            Row(
+            Text(
+                text = current.sourceName.ifBlank { "题目图片" } +
+                    if (images.size > 1) "  (${index + 1}/${images.size})" else "",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                maxLines = 1,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = current.sourceName.ifBlank { "题目图片" } +
-                        if (images.size > 1) "  (${index + 1}/${images.size})" else "",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("lightbox_title")
-                )
-                LightboxAction("−", "lightbox_zoom_out") { zoomState = zoomState.zoomBy(-QuestionImageLightboxState.ZOOM_STEP) }
-                Text(
-                    text = "${zoomState.zoomPercent}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White,
-                    modifier = Modifier
-                        .padding(horizontal = 4.dp)
-                        .testTag("lightbox_zoom_label")
-                )
-                LightboxAction("+", "lightbox_zoom_in") { zoomState = zoomState.zoomBy(QuestionImageLightboxState.ZOOM_STEP) }
-                LightboxAction("适应", "lightbox_fit") { zoomState = zoomState.resetFit() }
-                LightboxAction("1:1", "lightbox_one") {
-                    val bmp = bitmap
-                    zoomState = if (bmp != null) {
-                        zoomState.oneToOne(
-                            imageWidthPx = bmp.width,
-                            imageHeightPx = bmp.height,
-                            density = density.density,
-                            screenWidthDp = configuration.screenWidthDp.toFloat(),
-                            screenHeightDp = configuration.screenHeightDp.toFloat()
-                        )
-                    } else {
-                        zoomState.resetFit()
-                    }
-                }
-                LightboxAction(
-                    label = if (whitePlate) "白底" else "深底",
-                    tag = "lightbox_plate",
-                    selected = whitePlate
-                ) {
-                    whitePlate = !whitePlate
-                    updateAppearance(whitePlate, inverted)
-                }
-                LightboxAction("反色", "lightbox_invert", selected = inverted) {
-                    inverted = !inverted
-                    updateAppearance(whitePlate, inverted)
-                }
-                LightboxAction("关闭", "lightbox_close", onClick = onDismiss)
-            }
+                    .background(Color.Black.copy(alpha = 0.64f))
+                    .padding(start = 16.dp, end = 82.dp, top = 10.dp, bottom = 10.dp)
+                    .testTag("lightbox_title")
+            )
 
             BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                    .fillMaxSize()
+                    .padding(end = 76.dp, top = 4.dp, bottom = 4.dp)
+                    .clickable(onClick = onDismiss)
+                    .testTag("lightbox_backdrop"),
                 contentAlignment = Alignment.Center
             ) {
-                val viewW = maxWidth
                 val viewH = maxHeight
-                val viewWidthPx = with(density) { viewW.toPx() }
+                val viewWidthPx = with(density) { maxWidth.toPx() }
                 val viewHeightPx = with(density) { viewH.toPx() }
+                val bitmapFitScale = bitmap?.let {
+                    minOf(viewWidthPx / it.width, viewHeightPx / it.height)
+                } ?: 1f
+                val fittedImageWidth = bitmap?.let {
+                    with(density) { (it.width * bitmapFitScale).toDp() }
+                } ?: 0.dp
+                val fittedImageHeight = bitmap?.let {
+                    with(density) { (it.height * bitmapFitScale).toDp() }
+                } ?: 0.dp
                 val latestState = rememberUpdatedState(zoomState)
                 val transformState = rememberTransformableState { zoomChange, panChange, _ ->
                     zoomState = latestState.value.applyTransform(
@@ -374,54 +359,161 @@ fun QuestionImageLightboxContent(
                 if (bitmap == null) {
                     Text("图片文件无法读取", color = Color.White)
                 } else {
-                    // 缩放/平移作用于整块白底托盘（而非仅图片），透明黑线 PNG 放大时白底同步跟随。
+                    // 手势层覆盖可用视口；图片本体显式按可用视口等比放大到最大适配尺寸。
+                    // 仅设置 fillMaxWidth + heightIn 会让位图有时按像素原尺寸居中，
+                    // 在高密度平板上因此出现两侧大片空白、图内文字难读。
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .transformable(transformState)
-                            .graphicsLayer(
-                                scaleX = zoomState.scale,
-                                scaleY = zoomState.scale,
-                                translationX = zoomState.offsetX,
-                                translationY = zoomState.offsetY
-                            ),
+                            .transformable(transformState),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = viewH)
-                                .background(if (whitePlate) Color.White else Color(0xFF1C1C1E)),
+                                .size(width = fittedImageWidth, height = fittedImageHeight)
+                                .graphicsLayer(
+                                    scaleX = zoomState.scale,
+                                    scaleY = zoomState.scale,
+                                    translationX = zoomState.offsetX,
+                                    translationY = zoomState.offsetY
+                                )
+                                .background(if (whitePlate) Color.White else Color(0xFF1C1C1E))
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { showImageActions = true }
+                                )
+                                .testTag("lightbox_image"),
                             contentAlignment = Alignment.Center
                         ) {
                             Image(
                                 bitmap = bitmap,
-                                contentDescription = current.sourceName.ifBlank { "题目图片大图" },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = viewH),
+                                contentDescription = current.sourceName.ifBlank { "题目图片大图，长按查看信息和分享" },
+                                modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Fit,
                                 colorFilter = invertFilter
                             )
                         }
                     }
                 }
+            }
+        }
 
-                if (images.size > 1) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            LightboxAction("−", "lightbox_zoom_out") {
+                zoomState = zoomState.zoomBy(-QuestionImageLightboxState.ZOOM_STEP)
+            }
+            LightboxAction("${zoomState.zoomPercent}%", "lightbox_zoom_label") { }
+            LightboxAction("+", "lightbox_zoom_in") {
+                zoomState = zoomState.zoomBy(QuestionImageLightboxState.ZOOM_STEP)
+            }
+            LightboxAction("适应", "lightbox_fit") { zoomState = zoomState.resetFit() }
+            LightboxAction("1:1", "lightbox_one") {
+                zoomState = bitmap?.let {
+                    zoomState.oneToOne(
+                        imageWidthPx = it.width,
+                        imageHeightPx = it.height,
+                        density = density.density,
+                        screenWidthDp = configuration.screenWidthDp.toFloat(),
+                        screenHeightDp = configuration.screenHeightDp.toFloat()
+                    )
+                } ?: zoomState.resetFit()
+            }
+            LightboxAction(
+                label = if (whitePlate) "白底" else "深底",
+                tag = "lightbox_plate",
+                selected = whitePlate
+            ) {
+                whitePlate = !whitePlate
+                updateAppearance(whitePlate, inverted)
+            }
+            LightboxAction("反色", "lightbox_invert", selected = inverted) {
+                inverted = !inverted
+                updateAppearance(whitePlate, inverted)
+            }
+            if (images.size > 1) {
+                LightboxAction("‹", "lightbox_prev") {
+                    index = (index - 1 + images.size) % images.size
+                    zoomState = zoomState.resetFit()
+                }
+                LightboxAction("›", "lightbox_next") {
+                    index = (index + 1) % images.size
+                    zoomState = zoomState.resetFit()
+                }
+            }
+            LightboxAction("×", "lightbox_close", onClick = onDismiss)
+        }
+    }
+
+    if (showImageActions) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable { showImageActions = false }
+                .testTag("lightbox_image_actions"),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .padding(24.dp)
+                    .clickable { },
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, ShirohaColors.LineStrong),
+                shadowElevation = 10.dp
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = current.sourceName.ifBlank { "题目图片" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(imageMetaText(current), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 20.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
                     ) {
-                        LightboxAction("上一张", "lightbox_prev") {
-                            index = (index - 1 + images.size) % images.size
-                            zoomState = zoomState.resetFit()
-                        }
-                        LightboxAction("下一张", "lightbox_next") {
-                            index = (index + 1) % images.size
-                            zoomState = zoomState.resetFit()
-                        }
+                        TextButton(onClick = { showImageActions = false }) { Text("取消") }
+                        TextButton(
+                            modifier = Modifier.testTag("lightbox_save"),
+                            onClick = {
+                                showImageActions = false
+                                actionScope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        runCatching { saveQuestionImageToGallery(context, current) }.getOrDefault(false)
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        when {
+                                            saved -> "已保存到相册"
+                                            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> "保存到相册需要 Android 10 或更新版本"
+                                            else -> "保存失败，请检查图片文件"
+                                        },
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        ) { Text("保存到相册") }
+                        TextButton(
+                            modifier = Modifier.testTag("lightbox_share"),
+                            onClick = {
+                                showImageActions = false
+                                runCatching { shareQuestionImage(context, current) }
+                                    .onFailure {
+                                        Toast.makeText(context, "暂时无法分享这张图片", Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        ) { Text("分享图片") }
                     }
                 }
             }
@@ -436,15 +528,28 @@ private fun LightboxAction(
     selected: Boolean? = null,
     onClick: () -> Unit
 ) {
-    TextButton(
+    Surface(
         onClick = onClick,
         modifier = Modifier
+            .size(width = 58.dp, height = 42.dp)
             .testTag(tag)
-            .then(
-                if (selected != null) Modifier.semantics { this.selected = selected } else Modifier
-            )
+            .then(if (selected != null) Modifier.semantics { this.selected = selected } else Modifier),
+        shape = RoundedCornerShape(13.dp),
+        color = if (selected == true) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, if (selected == true) Color.White else Color.White.copy(alpha = 0.42f))
     ) {
-        Text(text = label, color = Color.White)
+        Box(contentAlignment = Alignment.Center) {
+            if (tag == "lightbox_close") {
+                Icon(Icons.Rounded.Close, contentDescription = label, tint = Color.White)
+            } else {
+                Text(
+                    text = label,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -461,7 +566,54 @@ internal fun decodeSampledQuestionImage(path: String, maxDimension: Int): ImageB
         inSampleSize = sample
         inPreferredConfig = Bitmap.Config.RGB_565
     }
-    return BitmapFactory.decodeFile(path, decodeOptions)?.asImageBitmap()
+    return BitmapFactory.decodeFile(path, decodeOptions)
+        ?.let(::trimQuestionImageWhitespace)
+        ?.asImageBitmap()
+}
+
+/**
+ * Trims only large, near-white outer margins in the display bitmap. The original asset is never
+ * rewritten; this is conservative so a faint or full-bleed image is left untouched.
+ */
+internal fun trimQuestionImageWhitespace(bitmap: Bitmap): Bitmap {
+    val width = bitmap.width
+    val height = bitmap.height
+    if (width < 32 || height < 32) return bitmap
+
+    var left = width
+    var top = height
+    var right = -1
+    var bottom = -1
+    val row = IntArray(width)
+    for (y in 0 until height) {
+        bitmap.getPixels(row, 0, width, 0, y, width, 1)
+        for (x in 0 until width) {
+            val pixel = row[x]
+            val isContent = android.graphics.Color.red(pixel) < 242 ||
+                android.graphics.Color.green(pixel) < 242 ||
+                android.graphics.Color.blue(pixel) < 242
+            if (isContent) {
+                if (x < left) left = x
+                if (x > right) right = x
+                if (y < top) top = y
+                if (y > bottom) bottom = y
+            }
+        }
+    }
+    if (right < left || bottom < top) return bitmap
+
+    val padX = maxOf(8, (width * 0.025f).toInt())
+    val padY = maxOf(8, (height * 0.025f).toInt())
+    left = (left - padX).coerceAtLeast(0)
+    top = (top - padY).coerceAtLeast(0)
+    right = (right + padX + 1).coerceAtMost(width)
+    bottom = (bottom + padY + 1).coerceAtMost(height)
+    val cropWidth = right - left
+    val cropHeight = bottom - top
+
+    // Require a substantial margin on at least one axis; small image borders are preserved.
+    if (cropWidth >= width * 0.90f && cropHeight >= height * 0.90f) return bitmap
+    return Bitmap.createBitmap(bitmap, left, top, cropWidth, cropHeight)
 }
 
 private fun imageMetaText(image: QuestionImage): String {

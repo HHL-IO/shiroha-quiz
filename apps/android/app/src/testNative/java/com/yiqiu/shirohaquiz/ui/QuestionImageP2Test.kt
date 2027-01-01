@@ -114,6 +114,22 @@ class QuestionImageP2Test {
     }
 
     @Test
+    fun newFloatingDockStartsBesideQuestionAtRightAndStaysInViewport() {
+        val c = QuestionPinDockController()
+        c.placeFloatDockAtRight(
+            containerW = 1880,
+            containerH = 3008,
+            dockW = 900,
+            dockH = 500,
+            density = 2.8125f
+        )
+        assertTrue("New float should open at right side", c.floatOffset.x > 800)
+        assertTrue("Float should sit below the title area", c.floatOffset.y > 300)
+        assertTrue(c.floatOffset.x + 900 <= 1880)
+        assertTrue(c.floatOffset.y + 500 <= 3008)
+    }
+
+    @Test
     fun pinDockComposableSupportsModeSwitchCollapsePagingAndAppearance() {
         val img1 = image("img_0001", pngFile("p1.png"), 1)
         val img2 = image("img_0002", pngFile("p2.png"), 2)
