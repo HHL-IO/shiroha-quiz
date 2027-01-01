@@ -2,7 +2,9 @@
 
 ## Shiroha Quiz+ (Plus 独立分支)
 
-### Unreleased（`dev/shiroha-plus` 开发分支） · 2027-01-01
+### v0.9.32-plus · 2027-01-01
+
+> 原生图文题目 P0/P1/P2 全链路、三态对照看图与偏好记忆、孤儿图片治理、内置图文测试题库等 Android 增强已打包进正式签名安装包（`versionCode=235`）；Web Plus 能力已随 GitHub Pages 同步发布。
 
 #### Web 端 Plus 扩展层与图文全链路适配（已随 GitHub Pages 自动发布）
 
@@ -29,7 +31,7 @@
 - **局域网无服务器双向同步**（`plus-lan-crypto.js` / `plus-lan-merge.js` / `plus-lan-sync.js` / `LanSyncBridge.cs`）：兼容 Android Plus 端互传合并与 `syncTombstones` 删除墓碑机制。
 - **GitHub Pages 自动化发布与测试**：新增 `.github/workflows/pages.yml`（构建与部署拆分双 Job 避免产物竞态），推送 `dev/shiroha-plus` 自动发布至 `https://hhl-io.github.io/shiroha-quiz/`；Web 端单元测试扩展至 **25 个测试套件**全部通过。
 
-#### Android 原生 Plus 增强（待随下一版签名 APK 发布）
+#### Android 原生 Plus 增强（v0.9.32-plus 正式签名包）
 
 - **原生图文题目对齐 Web 协议（P0/P1/P2 已全部落地）**：
   - 新增纯 JVM 协议层 `QuestionImageProtocol`：`[[SHIROHA_IMAGE:id]]` marker 解析/分配/规范化、`buildLookup`/`resolveImage`、内联重复图压缩、解析图排除、旧题尾图兜底（不改写题干原文）、`maskMarkers` 哨兵穿透，以及通用网页富文本 HTML→结构化文本（`<table>`→Markdown、`<input>`→`____`、`<img>`→marker，装饰小图丢弃）。
@@ -38,7 +40,7 @@
   - 图片组件升级：按目标尺寸采样解码（预览 1600px / 灯箱 4096px）；灯箱重构为纯 JVM `QuestionImageLightboxState`（50%–500%、25% 步进、边界平移、`1:1` 按原图像素换算、重置）+ `QuestionImageLightboxContent`，支持白底托盘、反色、多图翻页与 `testTag`。
   - 导入页新增「图文粘贴与录入」卡片 `ImportImagePasteCard`：读取系统剪贴板网页富文本/截图并写入 marker、选图插入、待补图 chips（点选/再粘贴补全）、外链抓取开关（默认关闭，仅 http/https、2.5s 超时、3MB 上限）、清空草稿图片、本地图片占用统计。
   - 新增 `QuestionImageAssetManager`：按 SHA-256 内容哈希去重复用 `localPath`（同图单份落盘）、`decodeDataUri`、`fetchRemoteImage`、`measureStorage`。
-  - 测试：P0/P1 新增 6 个测试类 22 个用例全绿（并修复无代码块题干早退导致原位图不渲染、灯箱反色矩阵幅度写错导致全黑、解析区未接入原位图 3 处缺陷）；P2 扩充至 10 个测试类 38 个用例全绿，并通过 `assembleNativeRelease`（R8 + `lintVital`）与模拟器 Release 包 ADB 实测。
+  - 测试：P0/P1 新增 6 个测试类 22 个用例全绿（并修复无代码块题干早退导致原位图不渲染、灯箱反色矩阵幅度写错导致全黑、解析区未接入原位图 3 处缺陷）；P2 扩充至 10 个测试类 38 个用例全绿，并通过 `assembleNativeRelease`（R8 + `lintVital`）、模拟器与真机平板正式签名 Release 覆盖安装启动实测（`versionCode=235`，真机原有题库与图片资产完好）。
   - **P2 对照看图与偏好记忆**：新增三态对照看图（练习页吸顶 / 横屏 ≥960dp 左图右题分栏（不足宽度回退吸顶）/ 可拖拽浮窗，考试页按 Web 规则提供强制浮窗对照）；切题自动同步图片集（无图题自动收起，同组图保留缩放与页码）；模式、白底/深底托盘、反色写入 `shiroha_plus_image_prefs_v1` 持久化并在灯箱与对照面板间共享；横屏 `LandscapePracticePanelData` 解析面板改用 `QuestionRichContent` 原位渲染解析配图。
   - **P2 图片资产治理与内置题库**：孤儿图片按引用差集回收（覆盖题库/错题/收藏/学习记录/SharedPreferences 与活跃草稿路径注册保护，只删图片扩展名并清空目录）——删除题库后自动回收、`init` 回收超 24 小时历史孤儿、导入页「清理未引用图片」按钮手动回收并显示释放空间；内置与 Web 同源的 `plus-image-demo.json`（5 题），导入页「一键加载图文测试题库」自动落盘图片并直接进入练习（重复点击按分组+题库名幂等复用）。
   - **收尾与额外缺陷修复**：编辑题库页（`BankReviewScreen`）题干/解析框接入「粘贴图片/富文本」（复用 `stagedImageDir` 暂存生命周期，截图/data URI 自动分配不冲突 marker，富文本转表格/空位/图片）；修复导入页「开始解析」点击后结果在屏外展开且按钮因状态卡插入大幅下移造成的“无响应”观感（解析发起与完成自动滚动编辑器至视口顶部）；修复 JSON 导入 `convertDataUriQuestionImages` 只用局部 `image.id` 命名导致不同题 `img_0001` 图片互相覆盖的严重 Bug（文件名改带 `question.id` 与序号）。

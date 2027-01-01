@@ -37,14 +37,14 @@ android {
             testInstrumentationRunner = "com.yiqiu.shirohaquiz.state.QuizRepositoryCloudRestoreSafetyInstrumentation"
             applicationId = "com.reqir.shirohaquiz"
             buildConfigField("String", "UNIFIED_VERSION", "\"2.8.23-beta\"")
-            versionCode = if (latexComparison != null) 235 else 234
+            versionCode = if (latexComparison != null) 236 else 235
             buildConfigField("boolean", "MATH_RENDERING_ENABLED", (latexSource != "lite").toString())
             buildConfigField("boolean", "LATEX_COMPARISON_ENABLED", (latexComparison != null).toString())
             buildConfigField("boolean", "PRACTICE_SAMPLE_ENABLED", (providers.gradleProperty("practiceTrial").orNull == "true").toString())
             versionName = when {
-                latexComparison != null -> "0.9.31-$latexComparison-test-builtin"
-                noRatex -> "0.9.31-lite"
-                else -> "0.9.31-plus"
+                latexComparison != null -> "0.9.32-$latexComparison-test-builtin"
+                noRatex -> "0.9.32-lite"
+                else -> "0.9.32-plus"
             }
             applicationIdSuffix = if (latexComparison != null) ".$latexComparison.test" else ".plus"
         }
