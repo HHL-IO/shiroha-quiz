@@ -50,6 +50,7 @@ Android 也可在「设置 → 标准导入格式」离线查阅四份导入手�
 ## 原生 Android
 
 - [原生开发进度](./native/原生开发进度.md)
+- [原生图文题目实现说明](./native/原生图文题目实现说明.md) · 图文协议、原位渲染/灯箱、粘贴导入、测试矩阵与 P2 待办
 - [LaTeX 引擎选型与对照测试](../test/android-katex/README.md)
 - [MinerU 与 WebDAV 功能实施记录](./native/MinerU与WebDAV功能实施记录.md)
 - [解析器回归测试说明](./native/解析器回归测试说明.md)

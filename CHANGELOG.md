@@ -2,7 +2,7 @@
 
 ## Shiroha Quiz+ (Plus 独立分支)
 
-### Unreleased（`dev/shiroha-plus` 开发分支） · 2026-12-31
+### Unreleased（`dev/shiroha-plus` 开发分支） · 2027-01-01
 
 #### Web 端 Plus 扩展层与图文全链路适配（已随 GitHub Pages 自动发布）
 
@@ -31,6 +31,15 @@
 
 #### Android 原生 Plus 增强（待随下一版签名 APK 发布）
 
+- **原生图文题目对齐 Web 协议（P0/P1 已落地，P2 部分）**：
+  - 新增纯 JVM 协议层 `QuestionImageProtocol`：`[[SHIROHA_IMAGE:id]]` marker 解析/分配/规范化、`buildLookup`/`resolveImage`、内联重复图压缩、解析图排除、旧题尾图兜底（不改写题干原文）、`maskMarkers` 哨兵穿透，以及通用网页富文本 HTML→结构化文本（`<table>`→Markdown、`<input>`→`____`、`<img>`→marker，装饰小图丢弃）。
+  - `QuestionImageBinder` 改为**保留题干/解析 marker 原位**（选项 marker 仍转 `OptionPictures`、材料题图片共享不变）；`QuizRepository.convertEmbeddedDataImages` 把 JSON 内嵌 data URI 图片落盘并替换为安全 marker（原为 `【alt】`）。
+  - 新增 `QuestionRichContent` 统一题干/解析渲染：原位图片卡 + 题尾兜底 + 解析配图隔离 + 缺失图提示 `[图片缺失：id]`；`CodeRichText` 新增 `imageSlots/imageContent`；练习页、考试页、练习解析区全部接入（内联填空计划改用 mask 后文本，保持「题干含图 + 内联填空」共存）。
+  - 图片组件升级：按目标尺寸采样解码（预览 1600px / 灯箱 4096px）；灯箱重构为纯 JVM `QuestionImageLightboxState`（50%–500%、25% 步进、边界平移、`1:1` 按原图像素换算、重置）+ `QuestionImageLightboxContent`，支持白底托盘、反色、多图翻页与 `testTag`。
+  - 导入页新增「图文粘贴与录入」卡片 `ImportImagePasteCard`：读取系统剪贴板网页富文本/截图并写入 marker、选图插入、待补图 chips（点选/再粘贴补全）、外链抓取开关（默认关闭，仅 http/https、2.5s 超时、3MB 上限）、清空草稿图片、本地图片占用统计。
+  - 新增 `QuestionImageAssetManager`：按 SHA-256 内容哈希去重复用 `localPath`（同图单份落盘）、`decodeDataUri`、`fetchRemoteImage`、`measureStorage`。
+  - 测试：新增 6 个测试类 22 个用例（协议 7、绑定 1、资产 3、灯箱状态 5、图片 UI 5、导入粘贴 1）全绿；修复测试与实测发现的 3 个缺陷（无代码块题干早退导致原位图不渲染、灯箱反色矩阵幅度写错导致全黑、解析区未接入原位图）。
+  - 尚未包含：三态对照看图（吸顶/横屏分栏/浮窗）、横屏解析区原位图、孤儿图片清理、Android 内置图文测试题库（后续 P2）。
 - **手写批注与点阵演算草稿纸重构**：重构手写批注工具栏、全域双模书写引擎与可调高度点阵草稿纸（新增 `QuestionInkControllerTest`、`QuestionInkUiTest`）。
 - **填空题原位内联输入**：支持题干与代码块内联填空输入及逐空判分着色（新增 `InlineBlankSupportTest`、`InlineBlankPracticeUiTest`）。
 - **PTA 风格分题型进度与顶栏一键切题型**：题库内按题型展示已练进度，练习顶部支持一键切换题型（新增 `BankTypeProgressAndSegmentedPracticeTest`、`PracticeTopTypeSwitcherUiTest`）。
