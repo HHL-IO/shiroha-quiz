@@ -113,3 +113,6 @@ docs/development/
 
 # Web AI regression runtime reports
 test/web-ai-practice/reports/
+
+# Project-level mobile-mcp config is tracked, local runtime dependencies are not
+.mcp/mobile-mcp/

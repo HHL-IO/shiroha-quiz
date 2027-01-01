@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "mobile-mcp": {
+      "command": "node",
+      "args": [".mcp/run-mobile-mcp.cjs"]
+    }
+  }
+}
