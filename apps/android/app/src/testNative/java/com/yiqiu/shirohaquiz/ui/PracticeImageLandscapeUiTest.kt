@@ -149,20 +149,21 @@ class PracticeImageLandscapeUiTest {
             assertTrue("Stem inline image should render in landscape", "question_inline_image_img_0001_image" in tags())
             assertFalse("Analysis image must stay hidden before submit", "question_inline_image_img_0002_image" in tags())
 
-            click("practice_pin_images_button")
-            assertTrue("Pin dock should appear after toggling pin", "question_pin_dock" in tags())
-            assertTrue("Default mode is sticky so float button available", "pin_mode_float" in tags())
+            click("question_inline_image_img_0001_pin")
+            assertTrue("Image-corner action should open the floating dock", "question_pin_dock" in tags())
+            assertTrue("Floating mode should be selected directly from the image", "pin_mode_float" !in tags())
+            assertFalse("Floating dock must replace the duplicate inline stem image", "question_inline_image_img_0001_image" in tags())
+            assertFalse("Floating mode should hide the practice heading", "practice_mode_heading" in tags())
 
-            // 切换到浮窗
-            click("pin_mode_float")
-            assertTrue("Float mode pin switch should be hidden when already float", "pin_mode_float" !in tags())
-            assertTrue("In float mode sticky switch available", "pin_mode_sticky" in tags())
+            // 吸顶与分栏也复用浮窗内容，因此题干原位不应保留重复图。
+            click("pin_mode_sticky")
+            assertFalse("Sticky dock must also replace the inline stem image", "question_inline_image_img_0001_image" in tags())
+            assertTrue("Sticky mode should expose split mode on a wide landscape display", "pin_mode_split" in tags())
 
             // 切换到横屏分栏（左图右题）
-            click("pin_mode_sticky")
-            assertTrue("pin_mode_split" in tags())
             click("pin_mode_split")
             assertTrue("Already split so split button hidden", "pin_mode_split" !in tags())
+            assertFalse("Split dock must not duplicate the inline stem image", "question_inline_image_img_0001_image" in tags())
             assertTrue("pin_mode_float" in tags())
 
             // 提交答案后横屏右侧解析面板原位渲染解析图，且不泄露进题干
@@ -171,7 +172,7 @@ class PracticeImageLandscapeUiTest {
             pump()
 
             assertTrue("Landscape right pane must render analysis inline image", "question_inline_image_img_0002_image" in tags())
-            assertTrue("Stem inline image still rendered once", "question_inline_image_img_0001_image" in tags())
+            assertFalse("Stem image must remain hidden while the comparison dock is active", "question_inline_image_img_0001_image" in tags())
 
             val dockNode = collectNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "question_pin_dock" }
             val desc = dockNode.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString("") { it }

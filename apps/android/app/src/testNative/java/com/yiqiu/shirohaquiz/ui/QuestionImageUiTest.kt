@@ -79,6 +79,52 @@ class QuestionImageUiTest {
     }
 
     @Test
+    fun previewUsesWideImageViewportAndKeepsFloatActionSubtle() {
+        val source = Bitmap.createBitmap(800, 400, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.WHITE)
+            Canvas(this).drawRect(
+                250f,
+                95f,
+                550f,
+                305f,
+                Paint().apply { color = android.graphics.Color.BLACK }
+            )
+        }
+        val file = tempFolder.newFile("wide_chart.png")
+        file.outputStream().use { source.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val image = QuestionImage(
+            id = "wide_chart",
+            localPath = file.absolutePath,
+            sourceName = "wide_chart.png",
+            order = 1,
+            width = source.width,
+            height = source.height
+        )
+
+        withComposeContent({
+            ShirohaQuizTheme {
+                QuestionRichContent(
+                    text = "看图 [[SHIROHA_IMAGE:wide_chart]]",
+                    images = listOf(image),
+                    onPinImage = {}
+                )
+            }
+        }) { scope ->
+            val imageWidth = scope.width("question_inline_image_wide_chart_image")
+            val imageHeight = scope.height("question_inline_image_wide_chart_image")
+            assertTrue("Cropped preview should use nearly the full card width: $imageWidth", imageWidth > 1300f)
+            assertTrue(
+                "Preview height should follow cropped content aspect ratio: $imageHeight x $imageWidth",
+                imageHeight > imageWidth * 0.5f
+            )
+
+            val pinWidth = scope.width("question_inline_image_wide_chart_pin")
+            assertTrue("Image-corner action should be a small icon target: $pinWidth", pinWidth <= 140f)
+            assertFalse("Floating action should not show a large text pill", scope.texts().contains("悬浮"))
+        }
+    }
+
+    @Test
     fun analysisImageIsIsolatedFromStemAndRenderedOnlyInAnalysis() {
         val img1 = pngImage("img_0001", 1)
         val img2 = pngImage("img_0002", 2)
@@ -174,6 +220,10 @@ class QuestionImageUiTest {
                 )
             }
         }) { scope ->
+            assertTrue(
+                "The image viewport should use the full display width instead of reserving a side toolbar",
+                scope.width("lightbox_backdrop") >= 1800f
+            )
             assertEquals("100%", scope.tagText("lightbox_zoom_label"))
             assertTrue(scope.tagText("lightbox_title").contains("(1/2)"))
 
@@ -246,6 +296,20 @@ class QuestionImageUiTest {
         assertTrue(trimmed.height < source.height * 0.7f)
         assertEquals("Original image remains intact", 400, source.width)
         assertEquals("Original image remains intact", 200, source.height)
+    }
+
+    @Test
+    fun displayImageTrimsTransparentMarginsWithoutTurningThemIntoContent() {
+        val source = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        source.eraseColor(android.graphics.Color.TRANSPARENT)
+        Canvas(source).drawRect(100f, 50f, 300f, 150f, Paint().apply { color = android.graphics.Color.BLACK })
+
+        val trimmed = trimQuestionImageWhitespace(source)
+
+        assertTrue("Transparent side margins should be removed", trimmed.width < source.width * 0.7f)
+        assertTrue("Transparent top and bottom margins should be removed", trimmed.height < source.height * 0.7f)
+        assertEquals("Transparent canvas is preserved in the source asset", 400, source.width)
+        assertEquals("Transparent canvas is preserved in the source asset", 200, source.height)
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -326,6 +390,10 @@ class QuestionImageUiTest {
         }
 
         fun nodeText(tag: String): String = tagText(tag)
+
+        fun width(tag: String): Float = nodeByTag(tag).boundsInRoot.width
+
+        fun height(tag: String): Float = nodeByTag(tag).boundsInRoot.height
 
         fun isSelected(tag: String): Boolean = nodeByTag(tag).config.getOrNull(SemanticsProperties.Selected) == true
 

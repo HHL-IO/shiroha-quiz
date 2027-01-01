@@ -84,7 +84,6 @@ import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
@@ -687,7 +686,7 @@ fun PracticeScreen(
                     if (!showFloatPinDock) {
                         Text(
                             text = "练习模式",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("practice_mode_heading"),
                             style = if (isLandscapeTwoPane) MaterialTheme.typography.titleLarge else MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -1636,33 +1635,6 @@ fun PracticeScreen(
                     }
                 }
                 @Composable fun Tools() {
-                    if (isPracticeRunning && stemPinImages.isNotEmpty()) {
-                        val pinActive = pinDockController.pinned
-                        Surface(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    pinDockController.toggleForQuestion(stemPinImages)
-                                }
-                                .testTag("practice_pin_images_button")
-                                .semantics {
-                                    contentDescription = if (pinActive) "取消固定对照" else "固定对照看图"
-                                    role = Role.Button
-                                },
-                            shape = CircleShape,
-                            color = if (pinActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PushPin,
-                                    contentDescription = null,
-                                    tint = if (pinActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
                     FavoriteQuestionIconButton(
                         favorited = isCurrentQuestionFavorited,
                         onClick = { QuizRepository.toggleCurrentPracticeFavorite(context) }
@@ -1818,8 +1790,11 @@ fun PracticeScreen(
                 inlineBlank = inlineBlankState,
                 maxPreviewHeight = 360.dp,
                 showMeta = false,
-                showImages = !showFloatPinDock,
+                // A dock is the replacement view of the stem image in every pinned mode,
+                // not an additional copy. Keep the source inline only after the dock closes.
+                showImages = !pinDockActive,
                 onPinImage = { startIdx ->
+                    updateComparePrefs { it.copy(mode = QuestionImagePinMode.FLOAT) }
                     pinDockController.open(stemPinImages, startIdx)
                 }
             )
