@@ -15,7 +15,7 @@
     <img src="https://img.shields.io/badge/Web%20Online-GitHub%20Pages-0EA5E9?style=flat-square&logo=githubpages&logoColor=white" alt="Web Online">
   </a>
   <a href="https://github.com/HHL-IO/shiroha-quiz/releases/latest">
-    <img src="https://img.shields.io/badge/Release-v0.9.33--plus-3D6096?style=flat-square&logo=android&logoColor=white" alt="Release">
+    <img src="https://img.shields.io/badge/Release-v0.9.34--plus-3D6096?style=flat-square&logo=android&logoColor=white" alt="Release">
   </a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin Jetpack Compose">
@@ -41,12 +41,12 @@
 ---
 
 > [!IMPORTANT]
-> **当前发布版本：Android `v0.9.33-plus` / Web Plus 在线版**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 与 Web `v0.8.24-alpha` 独立维护）
+> **当前发布版本：Android `v0.9.34-plus` / Web Plus 在线版**（基于上游 [`reiqr/shiroha-quiz`](https://github.com/reiqr/shiroha-quiz) 统一版 `v2.8.23-beta` / Android 原生 `v0.9.29-native` 与 Web `v0.8.24-alpha` 独立维护）
 >
 > - **Web Plus 在线版（免安装）**：直接访问 **[https://hhl-io.github.io/shiroha-quiz/](https://hhl-io.github.io/shiroha-quiz/)**（由 `dev/shiroha-plus` 分支经 GitHub Pages 自动发布；内置「图文适配测试题库」与「代码与闪卡测试题库」，可一键加载体验）。
 > - **Android 正式版 APK**：前往 **[GitHub Releases 下载最新签名正式版 APK](https://github.com/HHL-IO/shiroha-quiz/releases/latest)**（固定个人签名，后续版本可无痛覆盖更新）。
 > - 使用独立包名 `com.reqir.shirohaquiz.plus`，可与原版 **Shiroha Quiz** 双开共存，且 **完整兼容原版备份 JSON/ZIP 格式**。
-> - **分支说明**：Android 正式签名 APK 最新 Release 为 `v0.9.33-plus`，新增图文导入核对工作台、AI 识图录题、单行看图工具栏，并包含 PTA 分题型进度、填空原位输入、全域双模批注与点阵草稿纸、**原生图文题目 P0–P2 全链路**等原生增强；`dev/shiroha-plus` 分支继续作为下一版开发线。
+> - **分支说明**：Android 正式签名 APK 最新 Release 为 `v0.9.34-plus`，全面重构学习分析主页与统计/效率/考试/薄弱/复盘/AI 诊断子页，并包含图文导入核对工作台、AI 识图录题、单行看图工具栏、PTA 分题型进度、填空原位输入、全域双模批注与点阵草稿纸、**原生图文题目 P0–P2 全链路**等原生增强；`dev/shiroha-plus` 分支继续作为下一版开发线。
 
 <img src="assets/shiroha_quiz_ui_assets_v2_cutout/illus_home_welcome.webp" width="150" align="right" alt="Shiroha Quiz+ Mascot" />
 
@@ -123,7 +123,7 @@
 
 ## 🆚 与原版核心对比
 
-| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.33-plus`) |
+| 维度 | 原版 Shiroha Quiz (`v0.9.29-native`) | Shiroha Quiz+ (`v0.9.34-plus`) |
 | :--- | :--- | :--- |
 | **Web 在线版 & Plus 扩展** | 仅基础桌面 Web 版 | **GitHub Pages 在线即用**，独立 `apps/web/plus/` 扩展层对齐原生核心增强 |
 | **题库整理 & AI 排序** | 支持批量补解析 / 导入重构 | 新增知识点标签、难度归纳、查重与智能重排 |
@@ -133,7 +133,7 @@
 | **错题本组织** | 默认全部混合，下拉切库 | 默认依附主题库展示，题库页直达本库错题 + 随机乱序 / 最早错排序 |
 | **背题模式** | 直接展示答案与解析 | 新增 Anki 风格闪卡遮罩与三档记忆自评 |
 | **填空与分题型练习** | 题干与作答输入框分离 | **双端**原位内联填空（Web 支持表格内填空与逗号空白归一化）+ PTA 分题型进度与顶栏一键切题型 |
-| **图文与表格适配（双端）** | 图片固定集中展示 | **Web 全量**：`[[SHIROHA_IMAGE:...]]` 原位混排、解析配图隔离、50%–500% 跟手灯箱与反色/白底托盘、吸顶/分栏/浮窗对照（偏好记忆）、触屏常显工具条与键盘无障碍、HTML/截图粘贴、单份图片存储与占用去重。<br>**Android（v0.9.33-plus 已发布）**：原位混排、解析隔离（含横屏解析面板）、题尾兜底、多图灯箱（捏合/1:1/反色/白底托盘/翻页）、吸顶/横屏分栏/浮窗三态对照与偏好记忆、导入页与编辑题库页剪贴板 HTML/截图粘贴与待补图、SHA-256 去重与孤儿图片差集回收、内置 5 题图文测试题库一键加载 |
+| **图文与表格适配（双端）** | 图片固定集中展示 | **Web 全量**：`[[SHIROHA_IMAGE:...]]` 原位混排、解析配图隔离、50%–500% 跟手灯箱与反色/白底托盘、吸顶/分栏/浮窗对照（偏好记忆）、触屏常显工具条与键盘无障碍、HTML/截图粘贴、单份图片存储与占用去重。<br>**Android（v0.9.34-plus 已发布）**：原位混排、解析隔离（含横屏解析面板）、题尾兜底、多图灯箱（捏合/1:1/反色/白底托盘/翻页）、吸顶/横屏分栏/浮窗三态对照与偏好记忆、导入页与编辑题库页剪贴板 HTML/截图粘贴与待补图、SHA-256 去重与孤儿图片差集回收、内置 5 题图文测试题库一键加载 |
 | **草稿纸与批注** | 基础手写批注 | **双端**点阵演算草稿纸（Android 全域双模手写批注重构 / Web 练习与考试悬浮草稿抽屉） |
 | **平板横屏 & 手机** | 官方横屏双栏布局 | 解析优先右栏 + 底部单行切题提交栏 + 5 项居中侧栏；竖屏居中/贴顶自适应 |
 | **题库纠错更新** | 重新导入容易追加重复或丢失错题 | **更新题库模式**：覆盖题目内容同时继承错题/收藏/笔记/已练并支持一键撤销 |
@@ -244,6 +244,8 @@ python3 -m http.server 8765 -d apps/web
   - 功能建议 Issue：[#174 导入时支持「更新已有题库但保留错题本与学习进度」](https://github.com/reiqr/shiroha-quiz/issues/174)
   - 功能补齐 PR：[#179 Web 端导入支持「更新已有题库」、逐题确认与撤销](https://github.com/reiqr/shiroha-quiz/pull/179)
   - 功能建议 Issue：[#180 双端支持代码题库智能排版与语法高亮（可选开关，不改动题库原文）](https://github.com/reiqr/shiroha-quiz/issues/180)
+  - 功能实现 PR：[#181 Web 端支持代码高亮与排版开关及解析原位着色](https://github.com/reiqr/shiroha-quiz/pull/181) · [#182 Android 原生端支持代码高亮与排版开关及解析原位着色](https://github.com/reiqr/shiroha-quiz/pull/182)
+  - Bug 反馈 Issue：[#183 原生 Android：导入含 `data:image` 图片的 JSON 题库/备份时，不同题同名或空 id 图片落盘互相覆盖导致串图](https://github.com/reiqr/shiroha-quiz/issues/183)
 
 <br>
 
