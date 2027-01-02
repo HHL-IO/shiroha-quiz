@@ -6,6 +6,9 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -134,6 +137,7 @@ class QuestionImageP2Test {
         val img1 = image("img_0001", pngFile("p1.png"), 1)
         val img2 = image("img_0002", pngFile("p2.png"), 2)
         var selectedMode: QuestionImagePinMode? = null
+        val dockWidth = androidx.compose.runtime.mutableStateOf(660.dp)
         var fullscreenAt = -1
         var closed = false
         val zoomHolder = androidx.compose.runtime.mutableStateOf(QuestionImageLightboxState())
@@ -150,6 +154,7 @@ class QuestionImageP2Test {
                 val white by whiteHolder
                 val invert by invertHolder
                 QuestionImagePinDock(
+                    modifier = Modifier.width(dockWidth.value),
                     images = listOf(img1, img2),
                     index = idx,
                     zoomState = z,
@@ -173,6 +178,21 @@ class QuestionImageP2Test {
             assertTrue("pin_mode_split" in scope.tags())
             assertTrue("pin_mode_float" in scope.tags())
             assertFalse("pin_mode_sticky" in scope.tags())
+
+            fun checkHeader(vararg actions: String) {
+                val close = scope.bounds("pin_close")
+                for (tag in listOf("pin_title", "pin_collapse") + actions) {
+                    val bounds = scope.bounds(tag)
+                    assertTrue("$tag must be visible", bounds.width > 0f)
+                    assertEquals(tag, close.center.y, bounds.center.y, 1f)
+                }
+                assertTrue(scope.bounds("pin_collapse").right <= close.left)
+                assertTrue(close.right <= scope.bounds("question_pin_dock").right)
+            }
+            checkHeader("pin_zoom_in", "pin_fit", "pin_fullscreen", "pin_mode_float")
+            dockWidth.value = 320.dp
+            scope.refresh()
+            checkHeader("pin_prev", "pin_zoom_out", "pin_zoom_in")
 
             scope.click("pin_zoom_in")
             assertEquals("125%", scope.tagText("pin_zoom_label"))
@@ -492,6 +512,10 @@ class QuestionImageP2Test {
 
         private fun nodeByTag(tag: String): SemanticsNode =
             collectNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+
+        fun refresh() = pump()
+
+        fun bounds(tag: String) = nodeByTag(tag).boundsInRoot
 
         fun tagText(tag: String): String {
             val node = nodeByTag(tag)

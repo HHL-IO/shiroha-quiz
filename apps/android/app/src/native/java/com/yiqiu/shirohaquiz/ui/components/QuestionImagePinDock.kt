@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -205,9 +206,10 @@ private fun PinActionButton(
     TextButton(
         onClick = onClick,
         enabled = enabled,
-        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 0.dp),
         modifier = Modifier
-            .height(30.dp)
+            .width(if (label.length == 1) 40.dp else 48.dp)
+            .height(40.dp)
             .testTag(tag)
             .semantics {
                 contentDescription = label
@@ -283,81 +285,91 @@ fun QuestionImagePinDock(
         shadowElevation = if (effectiveMode == QuestionImagePinMode.FLOAT) 10.dp else 3.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(headerDragModifier)
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "对照看图" + if (images.size > 1) " ${safeIndex + 1}/${images.size}" else "",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).testTag("pin_title")
-                )
-                PinActionButton(
-                    label = if (collapsed) "展开" else "收起",
-                    tag = "pin_collapse"
-                ) { onCollapseChange(!collapsed) }
-                PinActionButton(label = "×", tag = "pin_close", onClick = onClose)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val titleMaxWidth = maxWidth * 0.25f
+                val compact = !collapsed && maxWidth < 480.dp
+                val page = if (images.size > 1) "${safeIndex + 1}/${images.size}" else ""
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Only the title moves the window. Horizontal swipes over actions scroll them.
+                    Box(
+                        modifier = Modifier
+                            .then(if (collapsed) Modifier.weight(1f) else Modifier.widthIn(max = titleMaxWidth))
+                            .then(headerDragModifier)
+                            .height(40.dp)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = if (compact) page.ifEmpty { "对照" } else "对照看图 $page".trimEnd(),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("pin_title")
+                        )
+                    }
+                    if (!collapsed) {
+                        Row(
+                            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceEvenly
+                        ) {
+                            if (images.size > 1) {
+                                PinActionButton("‹", "pin_prev") {
+                                    val nextIndex = (safeIndex - 1 + images.size) % images.size
+                                    onIndexChange(nextIndex)
+                                }
+                            }
+                            PinActionButton("−", "pin_zoom_out") {
+                                onZoomStateChange(zoomState.zoomBy(-QuestionImageLightboxState.ZOOM_STEP))
+                            }
+                            Text(
+                                text = "${zoomState.zoomPercent}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 4.dp).testTag("pin_zoom_label")
+                            )
+                            PinActionButton("+", "pin_zoom_in") {
+                                onZoomStateChange(zoomState.zoomBy(QuestionImageLightboxState.ZOOM_STEP))
+                            }
+                            PinActionButton("适应", "pin_fit") { onZoomStateChange(zoomState.resetFit()) }
+                            if (images.size > 1) {
+                                PinActionButton("›", "pin_next") {
+                                    onIndexChange((safeIndex + 1) % images.size)
+                                }
+                            }
+                            PinActionButton("反色", "pin_invert", onClick = { onInvertedChange(!inverted) }, selected = inverted)
+                            PinActionButton(
+                                label = if (whitePlate) "白底" else "深底",
+                                tag = "pin_plate",
+                                onClick = { onWhitePlateChange(!whitePlate) },
+                                selected = whitePlate
+                            )
+                            PinActionButton("全屏", "pin_fullscreen") { onOpenFullscreen(safeIndex) }
+                            if (showModeSwitcher) {
+                                if (allowSticky && effectiveMode != QuestionImagePinMode.STICKY) {
+                                    PinActionButton("吸顶", "pin_mode_sticky") { onSelectMode(QuestionImagePinMode.STICKY) }
+                                }
+                                if (canSplit && effectiveMode != QuestionImagePinMode.SPLIT) {
+                                    PinActionButton("分栏", "pin_mode_split") { onSelectMode(QuestionImagePinMode.SPLIT) }
+                                }
+                                if (effectiveMode != QuestionImagePinMode.FLOAT) {
+                                    PinActionButton("浮窗", "pin_mode_float") { onSelectMode(QuestionImagePinMode.FLOAT) }
+                                }
+                            }
+                        }
+                    }
+                    PinActionButton(
+                        label = if (collapsed) "展开" else "收起",
+                        tag = "pin_collapse"
+                    ) { onCollapseChange(!collapsed) }
+                    PinActionButton(label = "×", tag = "pin_close", onClick = onClose)
+                }
             }
 
             if (!collapsed) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (images.size > 1) {
-                        PinActionButton("‹", "pin_prev") {
-                            val nextIndex = (safeIndex - 1 + images.size) % images.size
-                            onIndexChange(nextIndex)
-                        }
-                    }
-                    PinActionButton("−", "pin_zoom_out") {
-                        onZoomStateChange(zoomState.zoomBy(-QuestionImageLightboxState.ZOOM_STEP))
-                    }
-                    Text(
-                        text = "${zoomState.zoomPercent}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 4.dp).testTag("pin_zoom_label")
-                    )
-                    PinActionButton("+", "pin_zoom_in") {
-                        onZoomStateChange(zoomState.zoomBy(QuestionImageLightboxState.ZOOM_STEP))
-                    }
-                    PinActionButton("适应", "pin_fit") { onZoomStateChange(zoomState.resetFit()) }
-                    if (images.size > 1) {
-                        PinActionButton("›", "pin_next") {
-                            onIndexChange((safeIndex + 1) % images.size)
-                        }
-                    }
-                    PinActionButton("反色", "pin_invert", onClick = { onInvertedChange(!inverted) }, selected = inverted)
-                    PinActionButton(
-                        label = if (whitePlate) "白底" else "深底",
-                        tag = "pin_plate",
-                        onClick = { onWhitePlateChange(!whitePlate) },
-                        selected = whitePlate
-                    )
-                    PinActionButton("全屏", "pin_fullscreen") { onOpenFullscreen(safeIndex) }
-                    if (showModeSwitcher) {
-                        if (allowSticky && effectiveMode != QuestionImagePinMode.STICKY) {
-                            PinActionButton("吸顶", "pin_mode_sticky") { onSelectMode(QuestionImagePinMode.STICKY) }
-                        }
-                        if (canSplit && effectiveMode != QuestionImagePinMode.SPLIT) {
-                            PinActionButton("分栏", "pin_mode_split") { onSelectMode(QuestionImagePinMode.SPLIT) }
-                        }
-                        if (effectiveMode != QuestionImagePinMode.FLOAT) {
-                            PinActionButton("浮窗", "pin_mode_float") { onSelectMode(QuestionImagePinMode.FLOAT) }
-                        }
-                    }
-                }
-
                 BoxWithConstraints(
                     modifier = if (fillBodyHeight) {
                         Modifier.weight(1f).fillMaxWidth()
