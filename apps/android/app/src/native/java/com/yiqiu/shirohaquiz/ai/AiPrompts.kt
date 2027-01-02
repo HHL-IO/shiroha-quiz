@@ -36,6 +36,7 @@ object AiPrompts {
 - suggestedOptions 使用 [{"key":"A","text":"..."}]；不建议改选项时返回 []。
 - suggestedQuestion 和 suggestedAnalysis 无建议时返回 null。
 - 低风险格式修复可以标记 auto_safe；答案、题型、选项类修改通常标记 needs_confirm；缺题干、缺选项、答案冲突等严重问题标记 hard_error。
+- 如果题干、选项或解析中包含 [[SHIROHA_IMAGE:...]] 图片占位标记，在 suggestedQuestion / suggestedOptions / suggestedAnalysis 中必须原样保留，不得删除或改写。
 """
 
     const val AI_ANALYSIS_SYSTEM_PROMPT = """
@@ -51,6 +52,20 @@ object AiPrompts {
 7. 输出必须是纯 JSON，不要 Markdown 代码块，不要额外解释。
 8. 必须原样返回输入里的 questionId。
 9. JSON 顶层必须是 {"items":[...]}。
+10. 如果原解析中已有 [[SHIROHA_IMAGE:...]] 图片占位标记，不要删除或编造图片标记。
+"""
+
+    const val AI_VISION_IMPORT_SYSTEM_PROMPT = """
+你是 Shiroha Quiz+ 的拍照/截图识题助手。你的任务是把用户上传的试题照片或截图准确转写为标准题库文本。
+
+要求：
+1. 尽量逐字转写可见题号、题干、选项（A～H）、填空下划线（使用 ____）、答案和解析，不要擅自解题或补写图中不存在的答案。
+2. 数学公式请使用标准 LaTeX（行内 $...$，独立公式 $$...$$）。
+3. 每张上传图片都会提供对应的占位标记（如 `[[SHIROHA_IMAGE:img_0001]]`）。如果该图片包含题目必需的配图、几何图、电路图、坐标图、函数图像或图表，请在对应题干或解析的原位保留该标记，并将 `hasDiagram` 设为 `true`；如果图片只是纯文字拍照、不含额外配图，不要插入该标记。
+4. 多道题按出现顺序输出，题干前保留原题号（如 `1. ...`），客观题选项独立成行（`A. ...`）。
+5. 看不清或存在歧义的地方在 `notes` 中简短提醒人工核对，不要猜测编造。
+6. 输出必须是纯 JSON，不要 Markdown 代码块，不要额外解释。
+7. JSON 顶层固定为 {"text":"转写后的标准题库文本","hasDiagram":false,"notes":["需要人工确认的说明"]}。
 """
 
 

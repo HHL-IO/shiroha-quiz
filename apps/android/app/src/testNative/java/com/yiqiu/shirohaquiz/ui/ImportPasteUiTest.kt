@@ -222,6 +222,98 @@ class ImportPasteUiTest {
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun compactPasteCardExpandsAdvancedToolsAndGuardsUnconfiguredVisionImport() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        val dispatcher = StandardTestDispatcher()
+        val clock = BroadcastFrameClock()
+        val uiContext = dispatcher + clock
+        val recomposer = Recomposer(uiContext)
+        val job = CoroutineScope(uiContext).launch { recomposer.runRecomposeAndApplyChanges() }
+        val composeView = ComposeView(activity)
+        val looper = shadowOf(Looper.getMainLooper())
+        val draft = ImportSourceDraft()
+        var frame = 0L
+
+        fun pump() {
+            repeat(6) {
+                Snapshot.sendApplyNotifications()
+                dispatcher.scheduler.runCurrent()
+                frame += 1
+                clock.sendFrame(frame * 16_000_000L)
+                looper.idleFor(Duration.ofMillis(16))
+                composeView.measure(
+                    View.MeasureSpec.makeMeasureSpec(1880, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(3008, View.MeasureSpec.EXACTLY)
+                )
+                composeView.layout(0, 0, 1880, 3008)
+                (composeView.getChildAt(0) as? RootForTest)?.measureAndLayoutForTest()
+            }
+        }
+
+        fun collectNodes(): List<SemanticsNode> {
+            val out = mutableListOf<SemanticsNode>()
+            fun walk(node: SemanticsNode) {
+                out.add(node)
+                node.children.forEach(::walk)
+            }
+            (composeView.getChildAt(0) as? RootForTest)?.let { walk(it.semanticsOwner.rootSemanticsNode) }
+            return out
+        }
+
+        fun tags(): Set<String> = collectNodes().mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }.toSet()
+
+        fun click(tag: String) {
+            val node = collectNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            node.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+            pump()
+        }
+
+        try {
+            QuizRepository.init(activity)
+            composeView.setParentCompositionContext(recomposer)
+            activity.setContentView(composeView)
+            composeView.setContent {
+                ShirohaQuizTheme {
+                    ImportScreen(
+                        sourceDraft = draft,
+                        onImportSaved = {},
+                        onOpenPreference = {},
+                        onOpenDocumentRecognition = {}
+                    )
+                }
+            }
+            pump()
+
+            assertTrue("Vision button should be visible", "import_vision_recognize" in tags())
+            assertFalse("Demo bank button should start collapsed", "import_load_image_demo_bank" in tags())
+            assertFalse("Cleanup button should start collapsed", "import_cleanup_orphans" in tags())
+
+            click("import_paste_advanced_toggle")
+            assertTrue("Demo bank button should show when expanded", "import_load_image_demo_bank" in tags())
+            assertTrue("Cleanup button should show when expanded", "import_cleanup_orphans" in tags())
+
+            click("import_vision_recognize")
+            val texts = collectNodes().flatMap { n ->
+                n.config.getOrNull(SemanticsProperties.Text)?.map { it.text }.orEmpty()
+            }
+            assertTrue(
+                "Unconfigured AI vision click should show guidance without crashing, got: $texts",
+                texts.any { it.contains("AI 识图录题") && it.contains("Vision") }
+            )
+            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+            assertTrue("AI config prompt dialog should be shown", dialog != null && dialog.isShowing)
+        } finally {
+            composeView.disposeComposition()
+            recomposer.cancel()
+            job.cancel()
+            dispatcher.scheduler.runCurrent()
+            controller.pause().stop().destroy()
+        }
+    }
+
     companion object {
         private const val ONE_PIXEL_PNG_B64 =
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII="

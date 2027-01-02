@@ -1,8 +1,13 @@
 package com.yiqiu.shirohaquiz.importer.assets
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import com.yiqiu.shirohaquiz.importer.model.QuestionImage
 import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -45,6 +50,107 @@ object QuestionImageAssetManager {
         val reclaimedBytes: Long,
         val removedDirCount: Int
     )
+
+    data class VisionPayloadImage(
+        val mimeType: String,
+        val base64Data: String,
+        val width: Int,
+        val height: Int
+    )
+
+    /** 将本地图片按 EXIF 校正并压缩为适合 Vision 多模态请求的 JPEG Base64 载荷。 */
+    fun prepareVisionPayloadImage(
+        bytes: ByteArray,
+        maxLongEdge: Int = 1600,
+        maxBytes: Int = 800 * 1024
+    ): VisionPayloadImage? {
+        if (bytes.isEmpty()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return null
+
+            var sampleSize = 1
+            val rawLong = max(rawW, rawH)
+            while (rawLong / sampleSize > maxLongEdge * 2) {
+                sampleSize *= 2
+            }
+
+            val rawDecoded = BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            ) ?: return null
+
+            val orientationMatrix = exifOrientationMatrix(bytes)
+            val oriented = if (orientationMatrix != null) {
+                Bitmap.createBitmap(rawDecoded, 0, 0, rawDecoded.width, rawDecoded.height, orientationMatrix, true)
+                    .also { if (it !== rawDecoded) rawDecoded.recycle() }
+            } else {
+                rawDecoded
+            }
+
+            val currentLong = max(oriented.width, oriented.height)
+            val scaled = if (currentLong > maxLongEdge) {
+                val scale = maxLongEdge.toFloat() / currentLong.toFloat()
+                val targetW = max(1, (oriented.width * scale).toInt())
+                val targetH = max(1, (oriented.height * scale).toInt())
+                Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+                    .also { if (it !== oriented) oriented.recycle() }
+            } else {
+                oriented
+            }
+
+            try {
+                val qualities = intArrayOf(85, 72, 60, 48)
+                var bestBytes: ByteArray? = null
+                for (quality in qualities) {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    val candidate = out.toByteArray()
+                    bestBytes = candidate
+                    if (candidate.size <= maxBytes) break
+                }
+                val encodedBytes = bestBytes?.takeIf { it.isNotEmpty() } ?: return null
+                VisionPayloadImage(
+                    mimeType = "image/jpeg",
+                    base64Data = android.util.Base64.encodeToString(encodedBytes, android.util.Base64.NO_WRAP),
+                    width = scaled.width,
+                    height = scaled.height
+                )
+            } finally {
+                scaled.recycle()
+            }
+        }.getOrNull()
+    }
+
+    private fun exifOrientationMatrix(bytes: ByteArray): Matrix? {
+        val orientation = runCatching {
+            ExifInterface(bytes.inputStream()).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        return when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> Matrix().apply { postRotate(90f) }
+            ExifInterface.ORIENTATION_ROTATE_180 -> Matrix().apply { postRotate(180f) }
+            ExifInterface.ORIENTATION_ROTATE_270 -> Matrix().apply { postRotate(270f) }
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> Matrix().apply { preScale(-1f, 1f) }
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> Matrix().apply { preScale(1f, -1f) }
+            ExifInterface.ORIENTATION_TRANSPOSE -> Matrix().apply {
+                postRotate(90f)
+                preScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSVERSE -> Matrix().apply {
+                postRotate(270f)
+                preScale(-1f, 1f)
+            }
+            else -> null
+        }
+    }
 
     private val imageExtensions = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
     private val draftPathProviders =

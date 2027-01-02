@@ -107,11 +107,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.yiqiu.shirohaquiz.ai.AiImageMarkerGuard
 import com.yiqiu.shirohaquiz.ai.AiRefactorResult
 import com.yiqiu.shirohaquiz.ai.AiAnalysisSuggestion
 import com.yiqiu.shirohaquiz.ai.AiReviewSuggestion
 import com.yiqiu.shirohaquiz.ai.ShirohaAiClient
 import com.yiqiu.shirohaquiz.ai.RefactorSegments
+import com.yiqiu.shirohaquiz.ai.VisionImportImage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -249,6 +251,7 @@ internal fun ImportScreen(
     var aiDialogError by rememberSaveable { mutableStateOf<String?>(null) }
     var aiBatchState by remember { mutableStateOf<AiImportBatchState?>(null) }
     var refactorJob by remember { mutableStateOf<Job?>(null) }
+    var visionJob by remember { mutableStateOf<Job?>(null) }
     var consent by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
     var consentMessage by remember { mutableStateOf("") }
     consent?.let { decision ->
@@ -1062,6 +1065,134 @@ internal fun ImportScreen(
         return
     }
 
+    val visionImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isEmpty() || isImportBusy) return@rememberLauncherForActivityResult
+        if (!QuizRepository.isAiConfigured()) {
+            showAiConfigPrompt = true
+            statusText = "AI 识图录题：请先在设置 → AI 设置中配置支持视觉（Vision）的模型接口。"
+            isStatusWarn = true
+            return@rememberLauncherForActivityResult
+        }
+        val selectedUris = uris.take(6)
+        val truncatedNote = if (uris.size > 6) "（单次最多 6 张，已取前 6 张）" else ""
+        val endpoint = QuizRepository.aiApiBaseUrl
+        val key = QuizRepository.aiApiKey
+        val model = QuizRepository.aiModelName
+        val timeout = QuizRepository.aiTimeoutSeconds
+        val sessionDir = ensurePasteSessionDir()
+        val existingSnapshot = importedImages
+        val rawSnapshot = rawText
+
+        isImportBusy = true
+        busyText = "正在压缩并识别 ${selectedUris.size} 张图片……"
+        statusText = busyText
+        isStatusWarn = false
+
+        visionJob = importScope.launch {
+            runCatching {
+                val prepared = withContext(Dispatchers.IO) {
+                    val workingExisting = existingSnapshot.toMutableList()
+                    val staged = mutableListOf<Pair<QuestionImportAssetExtractor.ExtractedImportImage, VisionImportImage>>()
+                    selectedUris.forEachIndexed { idx, uri ->
+                        val name = queryFileName(context, uri).ifBlank { "vision_${idx + 1}.jpg" }
+                        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: return@forEachIndexed
+                        if (rawBytes.isEmpty()) return@forEachIndexed
+                        val id = QuestionImageAssetManager.nextId(workingExisting, rawSnapshot)
+                        val ingested = QuestionImageAssetManager.ingest(
+                            context = context,
+                            bytes = rawBytes,
+                            sourceName = name,
+                            id = id,
+                            existing = workingExisting,
+                            sessionDir = sessionDir
+                        ) ?: return@forEachIndexed
+                        val payload = QuestionImageAssetManager.prepareVisionPayloadImage(rawBytes)
+                            ?: return@forEachIndexed
+                        workingExisting.add(ingested.entry)
+                        staged += ingested.entry to VisionImportImage(
+                            mimeType = payload.mimeType,
+                            base64Data = payload.base64Data,
+                            markerId = id,
+                            fileName = name
+                        )
+                    }
+                    staged
+                }
+                if (prepared.isEmpty()) {
+                    error("所选图片无法读取或解码，请重试。")
+                }
+                val visionResult = withContext(Dispatchers.IO) {
+                    suspendCancellableCoroutine { continuation ->
+                        val activeCall = java.util.concurrent.atomic.AtomicReference<okhttp3.Call>()
+                        continuation.invokeOnCancellation { activeCall.get()?.cancel() }
+                        continuation.resumeWith(runCatching {
+                            ShirohaAiClient.recognizeQuestionsFromImages(
+                                apiBaseUrl = endpoint,
+                                apiKey = key,
+                                modelName = model,
+                                images = prepared.map { it.second },
+                                timeoutSeconds = timeout,
+                                onCall = { call ->
+                                    activeCall.set(call)
+                                    if (!continuation.isActive) {
+                                        call.cancel()
+                                        throw CancellationException()
+                                    }
+                                }
+                            )
+                        })
+                    }
+                }
+                prepared to visionResult
+            }.onSuccess { (prepared, visionResult) ->
+                val referencedIds = AiImageMarkerGuard.extractMarkers(visionResult.text)
+                    .map { it.first.lowercase(Locale.ROOT) }
+                    .toSet()
+                val keptEntries = when {
+                    referencedIds.isNotEmpty() -> prepared
+                        .filter { it.second.markerId.lowercase(Locale.ROOT) in referencedIds }
+                        .map { it.first }
+                    visionResult.hasDiagram -> prepared.map { it.first }
+                    else -> emptyList()
+                }
+                if (keptEntries.isNotEmpty()) {
+                    val existingIds = importedImages
+                        .mapNotNull { QuestionImageMarker.markerId(it.marker)?.lowercase(Locale.ROOT) }
+                        .toSet()
+                    val uniqueNew = keptEntries.filter {
+                        val id = QuestionImageMarker.markerId(it.marker)?.lowercase(Locale.ROOT)
+                        id == null || id !in existingIds
+                    }
+                    importedImages = importedImages + uniqueNew
+                    pasteDraftImages = pasteDraftImages + uniqueNew
+                }
+                appendToRawText(visionResult.text)
+                rawTextEditorExpanded = rawText.length <= LARGE_TEXT_PREVIEW_THRESHOLD
+                pasteStorageStats = withContext(Dispatchers.IO) { QuestionImageAssetManager.measureStorage(context) }
+                val noteSummary = visionResult.notes.take(2).joinToString("；")
+                statusText = buildString {
+                    append("AI 识图完成：已识别 ${prepared.size} 张图片$truncatedNote")
+                    if (keptEntries.isNotEmpty()) append("，保留配图 ${keptEntries.size} 张")
+                    append("。")
+                    if (noteSummary.isNotBlank()) append(" 提示：$noteSummary")
+                    append(" 请核对文本后点击「开始解析」。")
+                }
+                isStatusWarn = visionResult.notes.isNotEmpty()
+            }.onFailure { error ->
+                statusText = if (error is CancellationException) {
+                    "已取消 AI 识图。"
+                } else {
+                    "AI 识图失败：${error.message ?: "请检查模型是否支持视觉（Vision）输入"}"
+                }
+                isStatusWarn = true
+            }
+            visionJob = null
+            isImportBusy = false
+            busyText = ""
+        }
+    }
+
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || isImportBusy) return@rememberLauncherForActivityResult
         selectedFileName = queryFileName(context, uri)
@@ -1515,58 +1646,33 @@ internal fun ImportScreen(
                 subtitle = ""
             )
 
-            ImportStepHeroCard()
+            ImportStepHeroCard(activeStep = if (importResult != null) 2 else 1)
 
-            GlassCard {
+            GlassCard(contentPadding = ShirohaSpacing.Lg) {
             Text(
                 text = "导入方式",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(14.dp))
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = ShirohaColors.CardWhite62,
-                border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FileOpen,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = "选择题库文件",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "支持 docx / txt / json / xlsx / csv / zip(md)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
-                text = if (useDualImport) {
-                    "当前题库文件：$selectedFileName\n当前答案文件：$selectedAnswerFileName"
-                } else {
-                    "当前文件：$selectedFileName"
-                },
-                style = MaterialTheme.typography.bodyMedium,
+                text = "支持 docx / txt / json / xlsx / csv / zip(md)",
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(12.dp))
+            if (useDualImport || selectedFileName != "未选择文件") {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (useDualImport) {
+                        "题库文件：$selectedFileName · 答案文件：$selectedAnswerFileName"
+                    } else {
+                        "当前文件：$selectedFileName"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1577,7 +1683,7 @@ internal fun ImportScreen(
                     primary = true,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(44.dp),
                     fillWidthContent = true,
                     onClick = {
                         if (!isImportBusy) {
@@ -1596,12 +1702,12 @@ internal fun ImportScreen(
                     enabled = !isImportBusy,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(44.dp),
                     fillWidthContent = true,
                     onClick = onOpenDocumentRecognition
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1612,7 +1718,7 @@ internal fun ImportScreen(
                     selected = !useDualImport,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(44.dp),
                     onClick = {
                         if (!isImportBusy) {
                             useDualImport = false
@@ -1628,7 +1734,7 @@ internal fun ImportScreen(
                     selected = useDualImport,
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp),
+                        .height(44.dp),
                     onClick = {
                         if (!isImportBusy) {
                             useDualImport = true
@@ -1641,7 +1747,6 @@ internal fun ImportScreen(
             }
         }
 
-            Spacer(Modifier.height(12.dp))
             ImportImagePasteCard(
                 draftCount = importedImages.size + if (useDualImport) answerImportedImages.size else 0,
                 pendingImages = pastePendingImages,
@@ -1678,6 +1783,17 @@ internal fun ImportScreen(
                         fetchPendingRemoteImages(pastePendingImages)
                     }
                 },
+                onVisionRecognize = {
+                    if (!isImportBusy) {
+                        if (!QuizRepository.isAiConfigured()) {
+                            showAiConfigPrompt = true
+                            statusText = "AI 识图录题：请先在设置 → AI 设置中配置支持视觉（Vision）的模型接口。"
+                            isStatusWarn = true
+                        } else {
+                            visionImagePicker.launch("image/*")
+                        }
+                    }
+                },
                 draftImages = importedImages + if (useDualImport) answerImportedImages else emptyList(),
                 rawText = if (useDualImport) rawText + "\n" + answerText else rawText,
                 onInsertMarker = { marker -> appendToRawText(marker) },
@@ -1685,7 +1801,9 @@ internal fun ImportScreen(
                 enabled = !isImportBusy
             )
 
-            val generalStatusText = statusText.takeIf { it.isNotBlank() && !shouldShowAiStatusInImport(it) }
+            val generalStatusText = statusText.takeIf {
+                it.isNotBlank() && (importResult == null || !shouldShowAiStatusInImport(it))
+            }
             if (generalStatusText != null && (isStatusWarn || !isImportBusy)) {
                 NoticeCard(generalStatusText, warning = isStatusWarn)
             }
@@ -1719,6 +1837,9 @@ internal fun ImportScreen(
                 )
                 if (refactorJob != null) {
                     TextButton({ refactorJob?.cancel() }) { Text("取消整理，保留原预览") }
+                }
+                if (visionJob != null) {
+                    TextButton({ visionJob?.cancel() }) { Text("取消识图") }
                 }
             }
         } else {
@@ -2045,6 +2166,7 @@ internal fun ImportScreen(
                                     "${warning.level.name}：$numberText${warning.message}"
                                 }.distinct().take(120)
                                 val beforeCount = editableQuestions.size
+                                val refactorSessionImages = importedImages + if (useDualImport) answerImportedImages else emptyList()
                                 aiBatchState = null
                                 statusText = "AI 重构中：优先生成结构化题目 JSON；结构化校验失败时自动退回标准文本重解析。"
                                 isStatusWarn = false
@@ -2098,8 +2220,8 @@ internal fun ImportScreen(
                                                 } else {
                                                     QuizImportParser.parseStandardText(cleanedText)
                                                 }
-                                                if (importedImages.isNotEmpty()) {
-                                                    QuestionImageBinder.attach(parsed, importedImages)
+                                                if (refactorSessionImages.isNotEmpty()) {
+                                                    QuestionImageBinder.attach(parsed, refactorSessionImages)
                                                 } else {
                                                     parsed
                                                 }
@@ -2123,36 +2245,54 @@ internal fun ImportScreen(
                                             ).distinct()
 
                                         if (refactorResult.structuredUsable && directQuestions.isNotEmpty()) {
-                                            val countNote = if (beforeCount > 0 && directQuestions.size != beforeCount) {
-                                                listOf("结构化重构题数由 $beforeCount 题变为 ${directQuestions.size} 题，请重点核对是否存在合并、漏题或原解析碎片。")
+                                            val restoreResult = if (sourceLength <= limit) {
+                                                AiImageMarkerGuard.restoreMissingRefactorMarkers(
+                                                    sourceText = sourceText,
+                                                    answerText = answerSourceText,
+                                                    outputQuestions = directQuestions
+                                                )
+                                            } else {
+                                                AiImageMarkerGuard.RefactorMarkerRestoreResult(
+                                                    questions = directQuestions,
+                                                    restoredNotes = emptyList(),
+                                                    unresolvedMarkerIds = emptyList()
+                                                )
+                                            }
+                                            val restoredQuestions = restoreResult.questions
+                                            val unresolvedNotes = restoreResult.unresolvedMarkerIds.map { id ->
+                                                "AI 重构后图片标记 [[SHIROHA_IMAGE:$id]] 未能自动归位，请在沉浸核对的未绑定图片栏手动补绑。"
+                                            }
+                                            val allRefactorNotes = (refactorNotes + restoreResult.restoredNotes + unresolvedNotes).distinct()
+                                            val countNote = if (beforeCount > 0 && restoredQuestions.size != beforeCount) {
+                                                listOf("结构化重构题数由 $beforeCount 题变为 ${restoredQuestions.size} 题，请重点核对是否存在合并、漏题或原解析碎片。")
                                             } else {
                                                 emptyList()
                                             }
                                             val directBaseResult = displayResult.copy(
-                                                questions = directQuestions,
+                                                questions = restoredQuestions,
                                                 strategyName = "${displayResult.strategyName} + AI结构化重构",
                                                 warnings = emptyList(),
                                                 diagnostics = displayResult.diagnostics.copy(
-                                                    blockCount = directQuestions.size,
-                                                    answeredCount = directQuestions.count { it.answer.isNotEmpty() || it.blankAnswers.any { group -> group.isNotEmpty() } },
-                                                    candidateCount = directQuestions.size,
+                                                    blockCount = restoredQuestions.size,
+                                                    answeredCount = restoredQuestions.count { it.answer.isNotEmpty() || it.blankAnswers.any { group -> group.isNotEmpty() } },
+                                                    candidateCount = restoredQuestions.size,
                                                     notes = (
                                                         displayResult.diagnostics.notes +
-                                                            "AI重构：优先采用结构化 JSON，由 $beforeCount 题重整为 ${directQuestions.size} 题。" +
-                                                            refactorNotes +
+                                                            "AI重构：优先采用结构化 JSON，由 $beforeCount 题重整为 ${restoredQuestions.size} 题。" +
+                                                            allRefactorNotes +
                                                             countNote
                                                         ).distinct()
                                                 )
                                             )
-                                            val directBoundResult = if (importedImages.isNotEmpty()) {
-                                                QuestionImageBinder.attach(directBaseResult, importedImages)
+                                            val directBoundResult = if (refactorSessionImages.isNotEmpty()) {
+                                                QuestionImageBinder.attach(directBaseResult, refactorSessionImages)
                                             } else {
                                                 directBaseResult
                                             }
                                             val refactoredQuestions = directBoundResult.questions
                                             val nextWarnings = refreshImportWarningsForQuestions(
                                                 aiRefactorImportWarnings(
-                                                    refactorNotes + countNote,
+                                                    allRefactorNotes + countNote,
                                                     "AI重构已采用结构化题目 JSON，并通过基础结构校验。请人工确认题量、题干、选项、答案和解析后再保存。"
                                                 ) + directBoundResult.warnings,
                                                 refactoredQuestions
@@ -2751,3255 +2891,71 @@ internal fun ImportScreen(
     }
 }
 
-private const val LARGE_TEXT_PREVIEW_THRESHOLD = 5000
-private const val AI_WARNING_ID_MARKER = "__AI_QID__="
-private const val IMPORT_WARNING_ID_MARKER = "__IMPORT_QID__="
-private const val LARGE_TEXT_PREVIEW_CHARS = 1200
-private const val IMPORT_FILE_WARN_BYTES = 30L * 1024L * 1024L
-private const val IMPORT_FILE_BLOCK_BYTES = MAX_IMPORT_BYTES
-private const val AI_CUSTOM_TOTAL_CHOICE = -1
-
-private enum class AiImportTaskMode(val displayName: String) {
-    REVIEW("AI 核对"),
-    ANALYSIS("AI 补解析")
-}
-
-private enum class AiImportScope {
-    CURRENT_FILTER,
-    CURRENT_QUESTION,
-    ANOMALY,
-    ALL,
-    CUSTOM_RANGE
-}
-
-private enum class AiImportBatchStatus {
-    RUNNING,
-    STOPPING,
-    STOPPED,
-    COMPLETED,
-    FAILED
-}
-
-private data class AiImportBatchState(
-    val mode: AiImportTaskMode,
-    val scopeLabel: String,
-    val status: AiImportBatchStatus,
-    val total: Int,
-    val completed: Int,
-    val generated: Int,
-    val missing: Int,
-    val currentBatch: Int,
-    val totalBatches: Int,
-    val failedBatches: Int,
-    val elapsedSeconds: Int,
-    val pendingQuestionIds: List<String>,
-    val message: String
-)
-
-private sealed interface AiImportBatchResponse {
-    data class Review(val suggestions: List<AiReviewSuggestion>) : AiImportBatchResponse
-    data class Analysis(val suggestions: List<AiAnalysisSuggestion>) : AiImportBatchResponse
-}
-
-private fun aiImportBatchSize(mode: AiImportTaskMode): Int {
-    val configuredSize = QuizRepository.aiMaxQuestions.coerceIn(5, 100)
-    return when (mode) {
-        AiImportTaskMode.REVIEW -> configuredSize
-        AiImportTaskMode.ANALYSIS -> configuredSize.coerceAtMost(10)
-    }
-}
-
-private fun aiImportScopeQuestions(
-    mode: AiImportTaskMode,
-    scope: AiImportScope,
-    questions: List<Question>,
-    warnings: List<ImportWarning>,
-    currentFilter: ReviewFilter,
-    currentIndex: Int,
-    customStart: Int,
-    customEnd: Int,
-    aiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>
-): List<Question> {
-    val scopedQuestions = when (scope) {
-        AiImportScope.CURRENT_FILTER -> questions.filter { question: Question ->
-            questionMatchesFilter(
-                question = question,
-                warnings = warningsForQuestion(question, warnings),
-                filter = currentFilter,
-                aiSuggestions = aiSuggestionsForQuestion(question, aiSuggestions),
-                aiReviewedQuestionIds = aiReviewedQuestionIds,
-                aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-                aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-            )
-        }
-        AiImportScope.CURRENT_QUESTION -> questions.getOrNull(currentIndex)?.let { listOf(it) }.orEmpty()
-        AiImportScope.ANOMALY -> questions.filter { question: Question ->
-            hasReviewAnomaly(question, warningsForQuestion(question, warnings))
-        }
-        AiImportScope.ALL -> questions
-        AiImportScope.CUSTOM_RANGE -> {
-            if (questions.isEmpty() || customStart < 1 || customEnd < customStart) {
-                emptyList()
-            } else {
-                val startIndex = (customStart - 1).coerceIn(0, questions.lastIndex)
-                val endExclusive = customEnd.coerceIn(startIndex + 1, questions.size)
-                questions.subList(startIndex, endExclusive)
-            }
-        }
-    }
-    return when (mode) {
-        AiImportTaskMode.REVIEW -> scopedQuestions
-        AiImportTaskMode.ANALYSIS -> scopedQuestions.filter(::shouldApplyAiAnalysis)
-    }
-}
-
-private fun aiImportScopeLabel(
-    mode: AiImportTaskMode,
-    scope: AiImportScope,
-    currentFilterLabel: String,
-    customStart: Int,
-    customEnd: Int
-): String {
-    return when (mode) {
-        AiImportTaskMode.REVIEW -> when (scope) {
-            AiImportScope.CURRENT_FILTER -> "当前筛选：$currentFilterLabel"
-            AiImportScope.CURRENT_QUESTION -> "当前题"
-            AiImportScope.ANOMALY -> "仅异常题"
-            AiImportScope.ALL -> "全部题目"
-            AiImportScope.CUSTOM_RANGE -> "第${customStart}～${customEnd}题"
-        }
-        AiImportTaskMode.ANALYSIS -> when (scope) {
-            AiImportScope.CURRENT_FILTER -> "当前筛选中的缺/短解析题"
-            AiImportScope.CURRENT_QUESTION -> "当前题"
-            AiImportScope.ANOMALY -> "异常题中的缺/短解析题"
-            AiImportScope.ALL -> "全部缺/短解析题"
-            AiImportScope.CUSTOM_RANGE -> "第${customStart}～${customEnd}题中的缺/短解析题"
-        }
-    }
-}
-
-private fun aiImportScopeOptionLabel(
-    mode: AiImportTaskMode,
-    scope: AiImportScope
-): String = when (mode) {
-    AiImportTaskMode.REVIEW -> when (scope) {
-        AiImportScope.CURRENT_FILTER -> "当前筛选结果"
-        AiImportScope.CURRENT_QUESTION -> "当前题"
-        AiImportScope.ANOMALY -> "仅异常题"
-        AiImportScope.ALL -> "全部题目"
-        AiImportScope.CUSTOM_RANGE -> "自定义范围"
-    }
-    AiImportTaskMode.ANALYSIS -> when (scope) {
-        AiImportScope.CURRENT_FILTER -> "当前筛选中的缺/短解析题"
-        AiImportScope.CURRENT_QUESTION -> "当前题"
-        AiImportScope.ANOMALY -> "异常题中的缺/短解析题"
-        AiImportScope.ALL -> "全部缺/短解析题"
-        AiImportScope.CUSTOM_RANGE -> "自定义范围内缺/短解析题"
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AiImportRangeSheet(
-    mode: AiImportTaskMode,
-    selectedScope: AiImportScope,
-    scopeCounts: Map<AiImportScope, Int>,
-    currentFilterLabel: String,
-    customRangeStart: Int,
-    customRangeEnd: Int,
-    skipProcessed: Boolean,
-    totalChoice: Int,
-    customTotal: Int,
-    eligibleCount: Int,
-    plannedCount: Int,
-    estimatedBatches: Int,
-    batchSize: Int,
-    onScopeChange: (AiImportScope) -> Unit,
-    onSkipProcessedChange: (Boolean) -> Unit,
-    onTotalChoiceChange: (Int) -> Unit,
-    onDismiss: () -> Unit,
-    onStart: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.88f)
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = ShirohaSpacing.Xl)
-                .padding(bottom = ShirohaSpacing.Xl),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-            Text(
-                text = mode.displayName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = "选择本次需要处理的题目",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Text(
-                text = "处理范围",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            AiImportScope.values().forEach { scope ->
-                val subtitle = when (scope) {
-                    AiImportScope.CURRENT_FILTER -> "当前筛选：$currentFilterLabel"
-                    AiImportScope.CUSTOM_RANGE -> "按导入列表顺序：第${customRangeStart}～${customRangeEnd}题"
-                    else -> null
-                }
-                AiImportScopeOptionRow(
-                    label = aiImportScopeOptionLabel(
-                        mode = mode,
-                        scope = scope
-                    ),
-                    subtitle = subtitle,
-                    count = scopeCounts[scope] ?: 0,
-                    selected = selectedScope == scope,
-                    onClick = { onScopeChange(scope) }
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (mode == AiImportTaskMode.REVIEW) "跳过已经核对的题目" else "跳过已经尝试过的题目",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (mode == AiImportTaskMode.REVIEW) {
-                            "关闭后可重新核对当前范围。"
-                        } else {
-                            "关闭后可重试仍缺少解析的题目。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = skipProcessed,
-                    onCheckedChange = onSkipProcessedChange
-                )
-            }
-
-            Text(
-                text = "本次最多处理",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(10, 20, 50, AI_CUSTOM_TOTAL_CHOICE).forEach { choice ->
-                    val label = when {
-                        choice == AI_CUSTOM_TOTAL_CHOICE && totalChoice == AI_CUSTOM_TOTAL_CHOICE -> "${customTotal}题"
-                        choice == AI_CUSTOM_TOTAL_CHOICE -> "自定义"
-                        else -> choice.toString()
-                    }
-                    AiImportTotalChoice(
-                        label = label,
-                        selected = totalChoice == choice,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onTotalChoiceChange(choice) }
-                    )
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(ShirohaRadius.Md),
-                color = ShirohaColors.CardMuted,
-                border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "当前可处理：$eligibleCount 题",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "预计本次处理：$plannedCount 题${if (plannedCount > 0) " · $estimatedBatches 批" else ""}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "每批最多 $batchSize 题，由软件自动分批。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (mode == AiImportTaskMode.ANALYSIS) {
-                        Text(
-                            text = "只处理缺少或过短的解析，不覆盖已有完整解析。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    modifier = Modifier.weight(0.35f),
-                    onClick = onDismiss
-                ) {
-                    Text("取消")
-                }
-                ActionPillButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    text = if (mode == AiImportTaskMode.REVIEW) "开始核对" else "开始补解析",
-                    primary = true,
-                    modifier = Modifier
-                        .weight(0.65f)
-                        .height(ShirohaDimens.ActionButtonMinHeight),
-                    fillWidthContent = true,
-                    enabled = plannedCount > 0,
-                    onClick = onStart
-                )
-            }
-        }
+private fun ImportStepHeroCard(activeStep: Int = 1) {
+    val stepLabel = when (activeStep) {
+        2 -> "核对结果"
+        3 -> "创建题库"
+        else -> "导入文件"
     }
-}
-
-@Composable
-private fun AiImportScopeOptionRow(
-    label: String,
-    subtitle: String?,
-    count: Int,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 50.dp)
-            .shirohaNoRippleClickable(onClick = onClick)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(selected = selected, onClick = onClick)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+    val heroModifier = if (QuizRepository.screenReaderAssistEnabled) {
+        Modifier.clearAndSetSemantics {
+            contentDescription = "导入流程：第一步导入文件，第二步核对结果，第三步创建题库。当前步骤：$stepLabel。"
         }
-        Text(
-            text = "$count 题",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun AiImportTotalChoice(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .defaultMinSize(minHeight = 44.dp)
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite86,
-        border = BorderStroke(
-            ShirohaDimens.Hairline,
-            if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft
-        )
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
-}
-
-@Composable
-private fun AiImportBatchProgressCard(
-    state: AiImportBatchState,
-    onStop: () -> Unit,
-    onContinue: () -> Unit
-) {
-    val progress = if (state.total <= 0) 0f else state.completed.toFloat() / state.total.toFloat()
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(ShirohaRadius.Lg),
-        color = ShirohaColors.CardMuted,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (state.status) {
-                        AiImportBatchStatus.RUNNING -> "${state.mode.displayName}中"
-                        AiImportBatchStatus.STOPPING -> "正在停止${state.mode.displayName}"
-                        AiImportBatchStatus.STOPPED -> "${state.mode.displayName}已停止"
-                        AiImportBatchStatus.COMPLETED -> "${state.mode.displayName}完成"
-                        AiImportBatchStatus.FAILED -> "${state.mode.displayName}失败"
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "${state.completed}/${state.total}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            Text(
-                text = state.scopeLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            LinearProgressIndicator(
-                progress = progress.coerceIn(0f, 1f),
-                modifier = Modifier.fillMaxWidth()
-            )
-            Text(
-                text = "当前批次 ${state.currentBatch}/${state.totalBatches} · 已用时 ${formatElapsedSeconds(state.elapsedSeconds)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = when (state.mode) {
-                    AiImportTaskMode.REVIEW -> "生成建议 ${state.generated} 条${if (state.failedBatches > 0) " · 失败批次 ${state.failedBatches}" else ""}"
-                    AiImportTaskMode.ANALYSIS -> "成功写入 ${state.generated} 题 · 未写入 ${state.missing} 题${if (state.failedBatches > 0) " · 失败批次 ${state.failedBatches}" else ""}"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = state.message,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (state.status == AiImportBatchStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            when (state.status) {
-                AiImportBatchStatus.RUNNING -> {
-                    TextButton(onClick = onStop) {
-                        Text("停止处理")
-                    }
-                }
-                AiImportBatchStatus.STOPPING -> {
-                    Text(
-                        text = "当前请求完成后停止，已完成结果不会丢失。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                AiImportBatchStatus.STOPPED,
-                AiImportBatchStatus.FAILED -> {
-                    if (state.pendingQuestionIds.isNotEmpty()) {
-                        ActionPillButton(
-                            icon = Icons.Rounded.Refresh,
-                            text = "继续处理",
-                            primary = true,
-                            onClick = onContinue
-                        )
-                    }
-                }
-                AiImportBatchStatus.COMPLETED -> {
-                    ActionPillButton(
-                        icon = Icons.Rounded.Refresh,
-                        text = "继续处理",
-                        primary = false,
-                        onClick = onContinue
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiNumberInputDialog(
-    title: String,
-    message: String,
-    value: String,
-    label: String,
-    error: String?,
-    onValueChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    label = { Text(label) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
-                    isError = error != null
-                )
-                error?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
-
-@Composable
-private fun AiRangeInputDialog(
-    startValue: String,
-    endValue: String,
-    maxQuestionCount: Int,
-    error: String?,
-    onStartValueChange: (String) -> Unit,
-    onEndValueChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onConfirm: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("自定义题目范围") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "按当前导入列表顺序计算，共 $maxQuestionCount 题。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedTextField(
-                        value = startValue,
-                        onValueChange = onStartValueChange,
-                        label = { Text("起始题") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        isError = error != null
-                    )
-                    OutlinedTextField(
-                        value = endValue,
-                        onValueChange = onEndValueChange,
-                        label = { Text("结束题") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f),
-                        isError = error != null
-                    )
-                }
-                error?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("确定") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        }
-    )
-}
-
-private fun formatElapsedSeconds(totalSeconds: Int): String {
-    val safeSeconds = totalSeconds.coerceAtLeast(0)
-    val minutes = safeSeconds / 60
-    val seconds = safeSeconds % 60
-    return if (minutes > 0) "${minutes}分${seconds}秒" else "${seconds}秒"
-}
-
-@Composable
-private fun LargeImportTextPreview(
-    text: String,
-    label: String,
-    showEditButton: Boolean = true,
-    onEditFullText: () -> Unit
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(ShirohaRadius.Lg),
-        color = ShirohaColors.CardWhite78,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-                if (showEditButton) {
-                    Spacer(Modifier.width(10.dp))
-                    ActionPillButton(
-                        icon = Icons.Rounded.Edit,
-                        text = "编辑全文",
-                        primary = false,
-                        onClick = onEditFullText
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            SelectionContainer {
-                Text(
-                    text = text.take(LARGE_TEXT_PREVIEW_CHARS).trimEnd() + if (text.length > LARGE_TEXT_PREVIEW_CHARS) "\n……" else "",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 8,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun FullImportTextEditorScreen(
-    title: String,
-    value: String,
-    placeholder: String,
-    onValueChange: (String) -> Unit,
-    onBack: () -> Unit
-) {
-    var showFindReplaceDialog by rememberSaveable { mutableStateOf(false) }
-    var findText by rememberSaveable { mutableStateOf("") }
-    var replaceText by rememberSaveable { mutableStateOf("") }
-    var useRegexFind by rememberSaveable { mutableStateOf(false) }
-    var findReplaceError by rememberSaveable { mutableStateOf<String?>(null) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
-        verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)) {
-            Text(
-                text = "Edit",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.labelLarge
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(12.dp))
-                EditorSaveButton(onClick = onBack)
-            }
-        }
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            shape = RoundedCornerShape(ShirohaRadius.Lg),
-            color = ShirohaColors.CardSoft,
-            border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(ShirohaSpacing.Xl)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "全文编辑",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    ActionPillButton(
-                        icon = Icons.Rounded.Search,
-                        text = "查找",
-                        primary = false,
-                        onClick = { showFindReplaceDialog = true }
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    minLines = 16,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    placeholder = { Text(placeholder) }
-                )
-            }
-        }
-    }
-
-    if (showFindReplaceDialog) {
-        AlertDialog(
-            onDismissRequest = { showFindReplaceDialog = false },
-            title = { Text("查找 / 替换") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = findText,
-                        onValueChange = { findText = it },
-                        label = { Text("查找内容") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = replaceText,
-                        onValueChange = { replaceText = it },
-                        label = { Text("替换内容（留空则删除）") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (useRegexFind) "正则模式已开启" else "普通文本匹配",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            useRegexFind = !useRegexFind
-                            findReplaceError = null
-                        }) {
-                            Text(if (useRegexFind) "关闭正则" else "使用正则")
-                        }
-                    }
-                    Text(
-                        text = if (useRegexFind) {
-                            "会按正则表达式替换全部匹配内容；替换内容不填时，将直接删除匹配文本。"
-                        } else {
-                            "会替换全部匹配内容；替换内容不填时，将直接删除匹配文本。"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    findReplaceError?.let { message ->
-                        Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = findText.isNotBlank(),
-                    onClick = {
-                        val updatedText = if (useRegexFind) {
-                            runCatching { Regex(findText).replace(value, replaceText) }
-                                .onFailure { error ->
-                                    findReplaceError = "正则表达式无效：${error.message ?: "请检查语法"}"
-                                }
-                                .getOrNull()
-                        } else {
-                            value.replace(findText, replaceText)
-                        }
-                        if (updatedText != null) {
-                            onValueChange(updatedText)
-                            findReplaceError = null
-                            showFindReplaceDialog = false
-                        }
-                    }
-                ) {
-                    Text(if (replaceText.isBlank()) "删除" else "全部替换")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showFindReplaceDialog = false }) {
-                    Text("取消")
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun EditorSaveButton(onClick: () -> Unit) {
-    val shape = RoundedCornerShape(ShirohaRadius.Pill)
-    Surface(
-        modifier = Modifier
-            .height(38.dp)
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = shape,
-        color = MaterialTheme.colorScheme.primary,
-        border = BorderStroke(ShirohaDimens.Hairline, MaterialTheme.colorScheme.primary)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Save,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = ShirohaColors.TextOnBrand
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = "保存更改",
-                color = ShirohaColors.TextOnBrand,
-                fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun ImportModeChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    ActionPillButton(
-        icon = icon,
-        text = text,
-        primary = selected,
-        modifier = modifier,
-        fillWidthContent = true,
-        onClick = onClick
-    )
-}
-
-
-@Composable
-private fun ReviewTypeChip(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .defaultMinSize(minHeight = 32.dp)
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardMuted,
-        border = BorderStroke(
-            1.dp,
-            if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft
-        )
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-
-@Composable
-private fun ReviewCompactButton(
-    icon: ImageVector,
-    text: String,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    onClick: () -> Unit
-) {
-    Surface(
-        modifier = modifier
-            .defaultMinSize(minHeight = 38.dp)
-            .shirohaNoRippleClickable(onClick = onClick),
-        shape = RoundedCornerShape(ShirohaRadius.Pill),
-        color = if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.CardWhite86,
-        border = BorderStroke(ShirohaDimens.Hairline, if (primary) MaterialTheme.colorScheme.primary else ShirohaColors.LineStrong)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
-                tint = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.primary
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = text,
-                color = if (primary) ShirohaColors.TextOnBrand else MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NativeImportSummary(
-    result: ImportResult,
-    aiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>
-) {
-    val hardCount = result.warnings.count { it.level == WarningLevel.ERROR }
-    val softCount = result.warnings.count { it.level == WarningLevel.WARNING }
-    val answeredCount = result.questions.count { it.answer.isNotEmpty() }
-    val imageQuestionCount = result.questions.count { it.images.isNotEmpty() || it.options.any { o -> com.yiqiu.shirohaquiz.importer.model.OptionPictures.has(o.text) } }
-    val missingAnalysisCount = result.questions.count(::shouldApplyAiAnalysis)
-    val aiReviewedIdSet = aiReviewedQuestionIds.toSet()
-    val aiAnalyzedIdSet = aiAnalyzedQuestionIds.toSet()
-    val aiAnalysisAppliedIdSet = aiAnalysisAppliedQuestionIds.toSet()
-    val aiReviewSuggestionCount = result.questions.count { question ->
-        aiSuggestionsForQuestion(question, aiSuggestions).any(::isActionableAiSuggestion)
-    }
-    val aiApplicableCount = result.questions.count { question ->
-        aiSuggestionsForQuestion(question, aiSuggestions).any(::canApplyAiSuggestion)
-    }
-    val aiNeedConfirmCount = result.questions.count { question ->
-        aiSuggestionsForQuestion(question, aiSuggestions).any(::isNeedHumanReviewAiSuggestion)
-    }
-    val aiHardErrorCount = result.questions.count { question ->
-        aiSuggestionsForQuestion(question, aiSuggestions).any(::isHardErrorAiSuggestion)
-    }
-    val aiReviewedCount = result.questions.count { it.id in aiReviewedIdSet }
-    val aiAnalyzedCount = result.questions.count { it.id in aiAnalyzedIdSet }
-    val aiAnalysisAppliedCount = result.questions.count { it.id in aiAnalysisAppliedIdSet }
-
-    GlassCard {
-        Text(
-            text = "解析结果",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(12.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            StatusChip("策略：${result.strategyName}", selected = true)
-            StatusChip("识别题数：${result.questions.size}", selected = true)
-            StatusChip("已识别答案：$answeredCount", selected = answeredCount == result.questions.size)
-            if (imageQuestionCount > 0) StatusChip("图片题：$imageQuestionCount", selected = true)
-            StatusChip("硬错误：$hardCount", selected = hardCount == 0)
-            StatusChip("提示：$softCount", selected = softCount == 0)
-            StatusChip("缺/短解析：$missingAnalysisCount", selected = missingAnalysisCount == 0)
-            if (aiReviewedCount > 0) StatusChip("AI已核对：$aiReviewedCount", selected = true)
-            if (aiReviewSuggestionCount > 0) StatusChip("AI建议：$aiReviewSuggestionCount", selected = true)
-            if (aiApplicableCount > 0) StatusChip("可采纳：$aiApplicableCount", selected = true)
-            if (aiNeedConfirmCount > 0) StatusChip("需确认：$aiNeedConfirmCount", selected = false)
-            if (aiHardErrorCount > 0) StatusChip("AI硬错误：$aiHardErrorCount", selected = false)
-            if (aiAnalyzedCount > 0) StatusChip("AI已尝试解析：$aiAnalyzedCount", selected = true)
-            if (aiAnalysisAppliedCount > 0) StatusChip("AI已补解析：$aiAnalysisAppliedCount", selected = true)
-        }
-        if (result.warnings.isNotEmpty()) {
-            val (globalWarnings, questionWarnings) = result.warnings.partition { warning ->
-                result.questions.none { question -> warningBelongsToQuestion(warning, question) }
-            }
-            if (globalWarnings.isNotEmpty()) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "全局提示",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                globalWarnings.forEach { warning ->
-                    NoticeCard(
-                        text = importWarningSummaryText(warning, result.questions),
-                        warning = warning.level != WarningLevel.NORMAL
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-            }
-            if (questionWarnings.isNotEmpty()) {
-                Spacer(Modifier.height(if (globalWarnings.isEmpty()) 14.dp else 6.dp))
-                Text(
-                    text = "题目提示",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                questionWarnings.take(6).forEach { warning ->
-                    NoticeCard(
-                        text = importWarningSummaryText(warning, result.questions),
-                        warning = warning.level != WarningLevel.NORMAL
-                    )
-                    Spacer(Modifier.height(8.dp))
-                }
-                if (questionWarnings.size > 6) {
-                    Text(
-                        text = "另有 ${questionWarnings.size - 6} 条题目提示，请在沉浸核对中查看对应题目。",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-        if (result.diagnostics.notes.isNotEmpty()) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "候选策略诊断",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(8.dp))
-            result.diagnostics.notes.take(4).forEach { note ->
-                Text(
-                    text = "• $note",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(6.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun NativeImportPreview(
-    questions: List<Question>,
-    sources: BankImportSelection?,
-    totalQuestionCount: Int,
-    onlyShowAnomaly: Boolean,
-    aiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>
-) {
-    GlassCard {
-        Text(
-            text = if (onlyShowAnomaly) "异常题预览" else if (sources != null) "已选题库预览" else "快速预览",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(12.dp))
-        if (questions.isEmpty()) {
-            NoticeCard(
-                text = if (onlyShowAnomaly) "当前没有可预览的异常题。" else "当前没有可预览的题目。",
-                warning = false
-            )
-            return@GlassCard
-        }
-        questions.take(8).forEachIndexed { index, question ->
-            val answerText = answerDisplayText(question)
-            val hasFormula = BuildConfig.MATH_RENDERING_ENABLED &&
-                remember(question.question) { LatexSegmenter.containsMath(question.question) }
-
-            val sourceName = sources?.let { selection -> selection.owners[question.id]?.let { selection.sources[it].name } }
-            val number = question.number.ifBlank { (index + 1).toString() }
-            Text(
-                text = listOfNotNull(sourceName, number + ". " + (if (question.isMatching) "B 型题" else typeLabel(question.type))).joinToString(" · "),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            SelectionContainer {
-                QuestionRichContent(
-                    text = question.question,
-                    images = question.images,
-                    excludeText = question.analysis,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxPreviewHeight = 220.dp,
-                    showMeta = false
-                )
-            }
-            if (hasFormula) {
-                val clipboard = LocalClipboardManager.current
-                TextButton(onClick = { clipboard.setText(AnnotatedString(question.question)) }) {
-                    Text("复制题干")
-                }
-            }
-            if (question.options.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                com.yiqiu.shirohaquiz.ui.components.OptionPreviewList(question.options)
-            }
-            Spacer(Modifier.height(6.dp))
-            MathText(
-                text = if (question.type == QuestionType.SHORT) {
-                    "答案：\n$answerText"
-                } else {
-                    "答案：$answerText"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            val questionTags = importPreviewQuestionTags(
-                question = question,
-                aiSuggestions = aiSuggestionsForQuestion(question, aiSuggestions),
-                aiReviewedQuestionIds = aiReviewedQuestionIds,
-                aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-                aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-            )
-            if (questionTags.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = questionTags,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-            if (question.analysis.isNotBlank()) {
-                Spacer(Modifier.height(4.dp))
-                QuestionRichContent(
-                    text = "解析：${question.analysis}",
-                    images = question.images,
-                    excludeText = question.question,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxPreviewHeight = 200.dp,
-                    showMeta = false
-                )
-            }
-            Spacer(Modifier.height(18.dp))
-        }
-        if (questions.size > 8) {
-            NoticeCard("当前仅展示前 8 题用于快速预览，完整核对请进入沉浸核对。", warning = false)
-        } else if (onlyShowAnomaly && questions.size < totalQuestionCount) {
-            NoticeCard("当前仅预览异常题。点击上方“显示全部题”可恢复全部预览。", warning = false)
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
-@Composable
-private fun NativeQuestionReviewScreen(
-    questions: List<Question>,
-    warnings: List<ImportWarning>,
-    aiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>,
-    filter: ReviewFilter,
-    currentIndex: Int,
-    focusFilterListTick: Int,
-    unboundImages: List<QuestionImportAssetExtractor.ExtractedImportImage> = emptyList(),
-    onBindUnboundImage: (Int, QuestionImportAssetExtractor.ExtractedImportImage, Boolean) -> Unit = { _, _, _ -> },
-    onIgnoreUnboundImage: (String) -> Unit = {},
-    onPasteIntoField: (Int, Boolean) -> EditorPasteResult = { _, _ -> EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
-    onPickImagesIntoField: (Int, Boolean) -> Unit = { _, _ -> },
-    onFilterChange: (ReviewFilter) -> Unit,
-    onIndexChange: (Int) -> Unit,
-    onQuestionChange: (Int, Question) -> Unit,
-    onApplyAiSuggestion: (Int, AiReviewSuggestion) -> Unit,
-    onDeleteQuestion: (Int) -> Unit,
-    onEditQuestion: (Int, Boolean) -> Unit,
-    onBack: () -> Unit
-) {
-    if (questions.isEmpty()) {
-        Column(
-            modifier = Modifier
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
-            verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
-        ) {
-            ShirohaHeader(
-                kicker = "Review",
-                title = "沉浸核对",
-                subtitle = "当前没有可核对的题目。"
-            )
-        }
-        return
-    }
-
-    val activeFilterCount = reviewFilterCount(
-        questions = questions,
-        warnings = warnings,
-        aiSuggestions = aiSuggestions,
-        aiReviewedQuestionIds = aiReviewedQuestionIds,
-        aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-        aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds,
-        filter = filter
-    )
-    val activeFilter = if (filter != ReviewFilter.ALL && activeFilterCount <= 0) ReviewFilter.ALL else filter
-    val allIndices = questions.indices.toList()
-    val filteredIndices = questions.indices.filter { index ->
-        val candidate = questions[index]
-        questionMatchesFilter(
-            question = candidate,
-            warnings = warningsForQuestion(candidate, warnings),
-            filter = activeFilter,
-            aiSuggestions = aiSuggestionsForQuestion(candidate, aiSuggestions),
-            aiReviewedQuestionIds = aiReviewedQuestionIds,
-            aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-            aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-        )
-    }
-    val visibleIndices = if (activeFilter == ReviewFilter.ALL) allIndices else filteredIndices
-    val safeIndex = when {
-        questions.isEmpty() -> 0
-        activeFilter == ReviewFilter.ALL -> currentIndex.coerceIn(0, questions.lastIndex)
-        currentIndex in visibleIndices -> currentIndex
-        visibleIndices.isNotEmpty() -> visibleIndices.first()
-        else -> currentIndex.coerceIn(0, questions.lastIndex)
-    }
-    val question = questions[safeIndex]
-    val questionWarnings = warningsForQuestion(question, warnings)
-    val questionAiSuggestions = aiSuggestions.filter { it.questionId == question.id && isActionableAiSuggestion(it) }
-    val visiblePosition = visibleIndices.indexOf(safeIndex).takeIf { it >= 0 } ?: 0
-    val reviewScrollState = rememberScrollState()
-    val filterListBringIntoViewRequester = remember { BringIntoViewRequester() }
-    var filterListRootY by remember { mutableStateOf(0f) }
-    val focusTopOffsetPx = with(LocalDensity.current) { 24.dp.toPx() }
-
-    LaunchedEffect(focusFilterListTick, activeFilter, visibleIndices.size, safeIndex) {
-        if (focusFilterListTick > 0 && activeFilter != ReviewFilter.ALL && visibleIndices.size > 1) {
-            delay(120)
-            val targetScroll = (reviewScrollState.value + filterListRootY - focusTopOffsetPx)
-                .roundToInt()
-                .coerceAtLeast(0)
-            reviewScrollState.animateScrollTo(targetScroll)
-            filterListBringIntoViewRequester.bringIntoView()
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .verticalScroll(reviewScrollState)
-            .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
-        verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
-    ) {
-        ShirohaHeader(
-            kicker = "Review",
-            title = "沉浸核对",
-            subtitle = "逐题核对导入结果，可先筛选异常或无答案。"
-        )
-
-        GlassCard {
-            Text(
-                text = "核对筛选",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ReviewFilter.values().forEach { item ->
-                    val count = reviewFilterCount(
-                        questions = questions,
-                        warnings = warnings,
-                        aiSuggestions = aiSuggestions,
-                        aiReviewedQuestionIds = aiReviewedQuestionIds,
-                        aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-                        aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds,
-                        filter = item
-                    )
-                    if (item == ReviewFilter.ALL || count > 0) {
-                        ReviewTypeChip(
-                            text = "${reviewFilterLabel(item)} $count",
-                            selected = activeFilter == item,
-                            onClick = { onFilterChange(item) }
-                        )
-                    }
-                }
-            }
-            if (activeFilter != ReviewFilter.ALL && visibleIndices.isEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                NoticeCard("当前筛选下没有需要核对的题目，可以切换到“全部”继续浏览。", warning = false)
-            }
-        }
-
-        if (activeFilter != ReviewFilter.ALL && visibleIndices.isEmpty()) {
-            return@Column
-        }
-
-        GlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "第 ${safeIndex + 1} / ${questions.size} 题",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = buildString {
-                            append((if (question.isMatching) "B 型题" else typeLabel(question.type)))
-                            append(" · 答案：")
-                            append(answerDisplayText(question))
-                            if (activeFilter != ReviewFilter.ALL) {
-                                append(" · ${reviewFilterLabel(activeFilter)} ${visiblePosition + 1}/${visibleIndices.size}")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                ReviewCompactButton(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = "保存返回",
-                    primary = true,
-                    onClick = onBack
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReviewCompactButton(
-                    icon = Icons.Rounded.Edit,
-                    text = "编辑本题",
-                    modifier = Modifier.weight(1f),
-                    onClick = { onEditQuestion(safeIndex, false) }
-                )
-                ReviewCompactButton(
-                    icon = Icons.Rounded.ArrowBack,
-                    text = if (activeFilter == ReviewFilter.ALL) "上一题" else "上一条",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val target = previousIndexInList(visibleIndices, safeIndex) ?: (safeIndex - 1)
-                        onIndexChange(target)
-                    }
-                )
-                ReviewCompactButton(
-                    icon = Icons.Rounded.ArrowForward,
-                    text = if (activeFilter == ReviewFilter.ALL) "下一题" else "下一条",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val target = nextIndexInList(visibleIndices, safeIndex) ?: (safeIndex + 1)
-                        onIndexChange(target)
-                    }
-                )
-            }
-        }
-
-        ReviewQuestionAssistBlocks(
-            question = question,
-            questionWarnings = questionWarnings,
-            questionAiSuggestions = questionAiSuggestions,
-            aiReviewedQuestionIds = aiReviewedQuestionIds,
-            aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-            aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds,
-            onApplyAiSuggestion = { suggestion -> onApplyAiSuggestion(safeIndex, suggestion) }
-        )
-
-        UnboundImportImagesCard(
-            unboundImages = unboundImages,
-            onBindToStem = { entry -> onBindUnboundImage(safeIndex, entry, false) },
-            onBindToAnalysis = { entry -> onBindUnboundImage(safeIndex, entry, true) },
-            onIgnore = onIgnoreUnboundImage
-        )
-
-        ReviewQuestionWysiwygPreviewCard(question = question)
-
-        if (activeFilter != ReviewFilter.ALL && visibleIndices.size > 1) {
-            ReviewFilteredJumpList(
-                questions = questions,
-                indices = visibleIndices,
-                currentIndex = safeIndex,
-                warnings = warnings,
-                onIndexChange = onIndexChange,
-                onEditQuestion = { index -> onEditQuestion(index, true) },
-                modifier = Modifier
-                    .bringIntoViewRequester(filterListBringIntoViewRequester)
-                    .onGloballyPositioned { coordinates ->
-                        filterListRootY = coordinates.positionInRoot().y
-                    }
-            )
-        }
-
-        ReviewQuestionEditorContent(
-            question = question,
-            onQuestionChange = { updatedQuestion -> onQuestionChange(safeIndex, updatedQuestion) },
-            onDeleteQuestion = { onDeleteQuestion(safeIndex) },
-            onPasteIntoField = { intoStem -> onPasteIntoField(safeIndex, intoStem) },
-            onPickImagesIntoField = { intoStem -> onPickImagesIntoField(safeIndex, intoStem) }
-        )
-    }
-}
-
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReviewQuestionEditScreen(
-    question: Question,
-    questionIndex: Int,
-    totalCount: Int,
-    questionWarnings: List<ImportWarning>,
-    questionAiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>,
-    onQuestionChange: (Question) -> Unit,
-    onApplyAiSuggestion: (AiReviewSuggestion) -> Unit,
-    onDeleteQuestion: () -> Unit,
-    onPasteIntoField: (Boolean) -> EditorPasteResult = { EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
-    onPickImagesIntoField: (Boolean) -> Unit = {},
-    onBack: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = ShirohaSpacing.Xl, vertical = ShirohaSpacing.Sm),
-        verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
-    ) {
-        ShirohaHeader(
-            kicker = "Edit",
-            title = "编辑题目",
-            subtitle = "第 ${questionIndex + 1} / $totalCount 题 · ${(if (question.isMatching) "B 型题" else typeLabel(question.type))} · 答案：${answerDisplayText(question)}"
-        )
-
-        GlassCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "题目编辑",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "修改内容会同步回沉浸核对列表。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                ReviewCompactButton(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = "保存更改",
-                    primary = true,
-                    onClick = onBack
-                )
-            }
-        }
-
-        ReviewQuestionAssistBlocks(
-            question = question,
-            questionWarnings = questionWarnings,
-            questionAiSuggestions = questionAiSuggestions,
-            aiReviewedQuestionIds = aiReviewedQuestionIds,
-            aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-            aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds,
-            onApplyAiSuggestion = onApplyAiSuggestion
-        )
-
-        ReviewQuestionWysiwygPreviewCard(question = question)
-
-        ReviewQuestionEditorContent(
-            question = question,
-            onQuestionChange = onQuestionChange,
-            onDeleteQuestion = onDeleteQuestion,
-            onPasteIntoField = onPasteIntoField,
-            onPickImagesIntoField = onPickImagesIntoField
-        )
-    }
-}
-
-@Composable
-private fun ReviewQuestionAssistBlocks(
-    question: Question,
-    questionWarnings: List<ImportWarning>,
-    questionAiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>,
-    onApplyAiSuggestion: (AiReviewSuggestion) -> Unit
-) {
-    if (questionWarnings.isNotEmpty()) {
-        GlassCard {
-            Text(
-                text = "本题提示",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            questionWarnings.forEach { warning ->
-                NoticeCard(displayImportWarningMessage(warning.message), warning = warning.level != WarningLevel.NORMAL)
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-
-    if (question.id in aiReviewedQuestionIds.toSet() && questionAiSuggestions.isEmpty()) {
-        GlassCard {
-            Text(
-                text = "AI 核对状态",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            NoticeCard("AI 已核对本题：未发现需要显示的重点问题。", warning = false)
-        }
-    }
-
-    if (shouldApplyAiAnalysis(question) || question.id in aiAnalyzedQuestionIds.toSet() || question.id in aiAnalysisAppliedQuestionIds.toSet()) {
-        GlassCard {
-            Text(
-                text = "AI 补解析状态",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            NoticeCard(
-                text = analysisStatusText(
-                    question = question,
-                    aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-                    aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-                ),
-                warning = shouldApplyAiAnalysis(question) && question.id !in aiAnalysisAppliedQuestionIds.toSet()
-            )
-        }
-    }
-
-    if (questionAiSuggestions.isNotEmpty()) {
-        GlassCard {
-            Text(
-                text = "AI 核对建议",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            questionAiSuggestions.forEach { suggestion ->
-                AiReviewSuggestionCard(
-                    suggestion = suggestion,
-                    onApply = { onApplyAiSuggestion(suggestion) }
-                )
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-    }
-}
-
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun ReviewQuestionEditorContent(
-    question: Question,
-    onQuestionChange: (Question) -> Unit,
-    onDeleteQuestion: (() -> Unit)? = null,
-    onPasteIntoField: (Boolean) -> EditorPasteResult = { EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
-    onPickImagesIntoField: (Boolean) -> Unit = {}
-) {
-    var showRemoveImagesConfirm by remember(question.id) { mutableStateOf(false) }
-    var showDeleteLastOptionConfirm by remember(question.id) { mutableStateOf(false) }
-    var showDeleteQuestionConfirm by remember(question.id) { mutableStateOf(false) }
-
-    if (showRemoveImagesConfirm) {
-        ShirohaDangerConfirmDialog(
-            title = "确认移除本题全部图片？",
-            message = "这会从当前核对题目中移除已绑定图片并清理正文与解析中的图片锚点。保存题库时会使用移除后的题目。",
-            confirmText = "确认移除",
-            onDismiss = { showRemoveImagesConfirm = false },
-            onConfirm = {
-                onQuestionChange(ImportImageReviewSupport.removeAllImagesAndMarkers(question))
-                showRemoveImagesConfirm = false
-            }
-        )
-    }
-
-    if (showDeleteLastOptionConfirm) {
-        ShirohaDangerConfirmDialog(
-            title = "确认删除最后一个选项？",
-            message = "这会删除当前题目的最后一个选项。保存题库时会使用删除后的题目。",
-            confirmText = "确认删除",
-            onDismiss = { showDeleteLastOptionConfirm = false },
-            onConfirm = {
-                if (question.options.isNotEmpty()) {
-                    onQuestionChange(question.copy(options = question.options.dropLast(1)))
-                }
-                showDeleteLastOptionConfirm = false
-            }
-        )
-    }
-
-    if (showDeleteQuestionConfirm) {
-        ShirohaDangerConfirmDialog(
-            title = "确认删除本题？",
-            message = "这会从当前核对列表中删除本题。保存题库时会使用删除后的题目列表。",
-            confirmText = "确认删除",
-            onDismiss = { showDeleteQuestionConfirm = false },
-            onConfirm = {
-                onDeleteQuestion?.invoke()
-                showDeleteQuestionConfirm = false
-            }
-        )
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)) {
-        GlassCard {
-            Text(
-                text = "题目内容",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = question.number,
-                    onValueChange = { value ->
-                        onQuestionChange(question.copy(number = value))
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = { Text("题号") },
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = question.category,
-                    onValueChange = { value ->
-                        onQuestionChange(question.copy(category = value))
-                    },
-                    modifier = Modifier.weight(1.4f),
-                    label = { Text("分区/来源") },
-                    singleLine = true
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (!question.isMatching) QuestionType.values().filter { it != QuestionType.CLOZE || question.type == QuestionType.CLOZE }.forEach { type ->
-                    ReviewTypeChip(
-                        text = typeLabel(type),
-                        selected = question.type == type,
-                        onClick = {
-                            onQuestionChange(normalizeAfterTypeChange(question, type))
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = question.question,
-                onValueChange = { value ->
-                    onQuestionChange(question.copy(question = value))
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp),
-                minLines = 6,
-                label = { Text("题干") },
-                textStyle = MaterialTheme.typography.bodyLarge
-            )
-        }
-
-        ReviewQuestionImagesWorkbenchCard(
-            question = question,
-            onQuestionChange = onQuestionChange,
-            onPasteIntoField = onPasteIntoField,
-            onPickImagesIntoField = onPickImagesIntoField,
-            onRequestRemoveAllImages = { showRemoveImagesConfirm = true }
-        )
-
-        if (question.isMatching) GlassCard { MatchingEditor(question, onQuestionChange) } else if (question.type != QuestionType.CLOZE) GlassCard {
-            Text(
-                text = "选项",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(12.dp))
-            if (question.options.isEmpty()) {
-                NoticeCard("当前题目没有选项。判断题可以点击“补齐判断选项”，选择题可以点击“添加选项”。", warning = false)
-                Spacer(Modifier.height(12.dp))
-            }
-            question.options.forEachIndexed { optionIndex, option ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = option.key,
-                        onValueChange = { value ->
-                            val updated = question.options.mapIndexed { currentIndex, item ->
-                                if (currentIndex == optionIndex) item.copy(key = value.uppercase().take(2)) else item
-                            }
-                            onQuestionChange(question.copy(options = updated))
-                        },
-                        modifier = Modifier.width(74.dp),
-                        label = { Text("项") },
-                        singleLine = true
-                    )
-                    com.yiqiu.shirohaquiz.ui.components.OptionEditor(
-                        value = option.text,
-                        onValueChange = { value ->
-                            val updated = question.options.mapIndexed { currentIndex, item ->
-                                if (currentIndex == optionIndex) item.copy(text = value) else item
-                            }
-                            onQuestionChange(question.copy(options = updated))
-                        },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("选项内容") }
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionPillButton(
-                    icon = Icons.Rounded.Add,
-                    text = "添加选项",
-                    primary = false,
-                    onClick = {
-                        val key = nextOptionKey(question.options)
-                        onQuestionChange(question.copy(options = question.options + Option(key, "")))
-                    }
-                )
-                ActionPillButton(
-                    icon = Icons.Rounded.RemoveCircle,
-                    text = "删除最后选项",
-                    primary = false,
-                    onClick = {
-                        if (question.options.isNotEmpty()) {
-                            showDeleteLastOptionConfirm = true
-                        }
-                    }
-                )
-                ActionPillButton(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = "补齐判断选项",
-                    primary = false,
-                    onClick = {
-                        onQuestionChange(
-                            question.copy(
-                                type = QuestionType.JUDGE,
-                                options = defaultJudgeOptions(),
-                                answer = if (question.answer.isEmpty()) listOf("A") else question.answer,
-                                blankAnswers = emptyList(),
-                                clozeItems = emptyList()
-                            )
-                        )
-                    }
-                )
-            }
-        }
-
-        GlassCard {
-            Text(
-                text = "答案与解析",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "单选 A，多选 ABC，判断 正确/错误；多空填空可逐空配置主答案与备选答案。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            val detectedBlankCount = MultiBlankSupport.countExplicitBlanks(question.question)
-            if (question.type == QuestionType.CLOZE) {
-                ClozeAnswerEditor(question = question, onChange = onQuestionChange)
-            } else if (question.type == QuestionType.BLANK && question.blankAnswers.isNotEmpty()) {
-                MultiBlankAnswerEditor(
-                    blankAnswers = question.blankAnswers,
-                    detectedBlankCount = detectedBlankCount,
-                    onChange = { groups -> onQuestionChange(MultiBlankSupport.withBlankAnswers(question, groups)) },
-                    onDisable = {
-                        onQuestionChange(
-                            question.copy(
-                                answer = MultiBlankSupport.compatibilityAnswer(question.blankAnswers),
-                                blankAnswers = emptyList()
-                            )
-                        )
-                    }
-                )
-            } else {
-                OutlinedTextField(
-                    value = answerInputText(question),
-                    onValueChange = { value ->
-                        onQuestionChange(
-                            question.copy(
-                                answer = parseReviewAnswer(value, question.type),
-                                blankAnswers = emptyList()
-                            )
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text("答案") },
-                    singleLine = question.type != QuestionType.SHORT,
-                    minLines = if (question.type == QuestionType.SHORT) 6 else 1,
-                    maxLines = if (question.type == QuestionType.SHORT) 16 else 1
-                )
-                if (question.type == QuestionType.BLANK && detectedBlankCount > 1) {
-                    Spacer(Modifier.height(10.dp))
-                    ActionPillButton(
-                        icon = Icons.Rounded.Add,
-                        text = "启用多空答案",
-                        primary = false,
-                        onClick = {
-                            onQuestionChange(
-                                MultiBlankSupport.withBlankAnswers(
-                                    question,
-                                    MultiBlankSupport.initialGroups(question.question, question.answer)
-                                )
-                            )
-                        }
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = question.analysis,
-                onValueChange = { value ->
-                    onQuestionChange(question.copy(analysis = value))
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp),
-                minLines = 5,
-                label = { Text("解析") },
-                textStyle = MaterialTheme.typography.bodyMedium
-            )
-            Spacer(Modifier.height(10.dp))
-            AiAnalysisFillPanel(
-                question = question,
-                currentAnalysis = question.analysis,
-                onApplyAnalysis = { value ->
-                    onQuestionChange(question.copy(analysis = value))
-                }
-            )
-        }
-
-        GlassCard {
-            Text(
-                text = "危险操作",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "误识别的说明、页眉页脚或碎片，可删除本题。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
-            ActionPillButton(
-                icon = Icons.Rounded.Delete,
-                text = "删除本题",
-                primary = false,
-                onClick = { showDeleteQuestionConfirm = true }
-            )
-        }
-    }
-}
-
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AiReviewSuggestionCard(
-    suggestion: AiReviewSuggestion,
-    onApply: () -> Unit
-) {
-    val riskText = when (suggestion.riskLevel.lowercase()) {
-        "auto_safe" -> "低风险"
-        "hard_error" -> "硬错误"
-        else -> "需确认"
-    }
-    val issueText = suggestion.issueTypes.takeIf { it.isNotEmpty() }?.joinToString("、").orEmpty()
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = ShirohaColors.CardWhite62,
-        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = buildString {
-                    append("AI 建议")
-                    append(" · ").append(riskText)
-                    if (suggestion.confidence > 0.0) append(" · 置信度 ").append((suggestion.confidence * 100).toInt()).append("%")
-                    if (issueText.isNotBlank()) append(" · ").append(issueText)
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (suggestion.reason.isNotBlank()) {
-                Text(
-                    text = suggestion.reason,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (suggestion.suggestion.isNotBlank()) {
-                Text(
-                    text = "建议：${suggestion.suggestion}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            val applySummary = aiSuggestionApplySummary(suggestion)
-            if (applySummary.isNotBlank()) {
-                Text(
-                    text = "可采纳内容：$applySummary",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ActionPillButton(
-                    icon = Icons.Rounded.CheckCircle,
-                    text = if (canApplyAiSuggestion(suggestion)) "采纳 AI 建议" else "仅提示，需手动处理",
-                    primary = canApplyAiSuggestion(suggestion),
-                    enabled = canApplyAiSuggestion(suggestion),
-                    onClick = onApply
-                )
-            }
-        }
-    }
-}
-
-
-private data class AiRefactorApplyResult(
-    val refactorResult: AiRefactorResult,
-    val reparsedResult: ImportResult?
-)
-
-private fun shouldShowAiStatusInImport(text: String): Boolean {
-    return text.startsWith("AI ") ||
-        text.startsWith("AI核对") ||
-        text.startsWith("AI解析") ||
-        text.startsWith("AI补解析") ||
-        text.contains("AI 重构") ||
-        text.contains("AI 核对") ||
-        text.contains("AI 解析") ||
-        text.contains("AI 补解析")
-}
-
-
-private fun aiRefactorImportWarnings(
-    notes: List<String>,
-    baseMessage: String = "AI重构已生成新的待核对结果，请人工确认题量、题干、选项、答案和解析后再保存。"
-): List<ImportWarning> {
-    val base = listOf(
-        ImportWarning(
-            level = WarningLevel.WARNING,
-            questionNumber = null,
-            message = baseMessage
-        )
-    )
-    val noteWarnings = notes.map { note ->
-        ImportWarning(
-            level = WarningLevel.WARNING,
-            questionNumber = null,
-            message = "AI重构提示：$note"
-        )
-    }
-    return dedupeImportWarnings(base + noteWarnings)
-}
-
-private fun aiSuggestionsForQuestion(
-    question: Question,
-    suggestions: List<AiReviewSuggestion>
-): List<AiReviewSuggestion> {
-    return suggestions.filter { it.questionId == question.id && isActionableAiSuggestion(it) }
-}
-
-private fun isHardErrorAiSuggestion(suggestion: AiReviewSuggestion): Boolean {
-    return suggestion.riskLevel.equals("hard_error", ignoreCase = true)
-}
-
-private fun isNeedHumanReviewAiSuggestion(suggestion: AiReviewSuggestion): Boolean {
-    return isActionableAiSuggestion(suggestion) && (
-        suggestion.needHumanReview ||
-            !canApplyAiSuggestion(suggestion) ||
-            (suggestion.riskLevel.equals("needs_confirm", ignoreCase = true) || suggestion.riskLevel.equals("needs_review", ignoreCase = true))
-        )
-}
-
-private fun importPreviewQuestionTags(
-    question: Question,
-    aiSuggestions: List<AiReviewSuggestion>,
-    aiReviewedQuestionIds: List<String>,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>
-): String {
-    val tags = mutableListOf<String>()
-    if (shouldApplyAiAnalysis(question)) tags += "缺/短解析"
-    if (question.id in aiReviewedQuestionIds.toSet()) tags += "AI已核对"
-    if (question.id in aiReviewedQuestionIds.toSet() && aiSuggestions.isEmpty()) tags += "未发现重点问题"
-    if (question.id in aiAnalyzedQuestionIds.toSet()) tags += "AI已尝试解析"
-    if (question.id in aiAnalysisAppliedQuestionIds.toSet()) tags += "AI已补解析"
-    if (aiSuggestions.isNotEmpty()) tags += "AI建议"
-    if (aiSuggestions.any(::canApplyAiSuggestion)) tags += "可采纳"
-    if (aiSuggestions.any(::isNeedHumanReviewAiSuggestion)) tags += "需确认"
-    if (aiSuggestions.any(::isHardErrorAiSuggestion)) tags += "AI硬错误"
-    return tags.distinct().joinToString(" · ")
-}
-
-private fun analysisStatusText(
-    question: Question,
-    aiAnalyzedQuestionIds: List<String>,
-    aiAnalysisAppliedQuestionIds: List<String>
-): String {
-    val parts = mutableListOf<String>()
-    if (shouldApplyAiAnalysis(question)) parts += "当前仍缺少有效解析或解析偏短"
-    if (question.id in aiAnalyzedQuestionIds.toSet()) parts += "AI 已尝试解析本题"
-    if (question.id in aiAnalysisAppliedQuestionIds.toSet()) parts += "AI 已写入补充解析，保存前请人工确认"
-    if (parts.isEmpty()) parts += "当前解析长度基本正常"
-    return parts.joinToString("；")
-}
-
-private fun suggestionsToImportWarnings(
-    suggestions: List<AiReviewSuggestion>,
-    questions: List<Question>
-): List<ImportWarning> {
-    val questionById = questions.associateBy { it.id }
-    return suggestions
-        .filter(::isActionableAiSuggestion)
-        .mapNotNull { suggestion ->
-            val question = questionById[suggestion.questionId] ?: return@mapNotNull null
-            val issueText = suggestion.issueTypes.takeIf { it.isNotEmpty() }?.joinToString("、").orEmpty()
-            val message = buildString {
-                append("AI建议")
-                if (issueText.isNotBlank()) append("[").append(issueText).append("]")
-                if (suggestion.reason.isNotBlank()) append("：").append(suggestion.reason)
-                if (suggestion.suggestion.isNotBlank()) append("；建议：").append(suggestion.suggestion)
-                val applySummary = aiSuggestionApplySummary(suggestion)
-                if (applySummary.isNotBlank()) {
-                    append(if (canApplyAiSuggestion(suggestion)) "；可采纳：" else "；建议内容：")
-                    append(applySummary)
-                }
-                append("；").append(AI_WARNING_ID_MARKER).append(question.id)
-            }
-            val hard = suggestion.status.equals("error", ignoreCase = true) ||
-                suggestion.riskLevel.equals("hard_error", ignoreCase = true)
-            ImportWarning(
-                level = if (hard) WarningLevel.ERROR else WarningLevel.WARNING,
-                questionNumber = question.number,
-                message = message.ifBlank { "AI 建议人工确认本题；$AI_WARNING_ID_MARKER${question.id}" }
-            )
-        }
-}
-
-private fun importWarningSummaryText(warning: ImportWarning, questions: List<Question>): String {
-    val question = questions.firstOrNull { warningBelongsToQuestion(warning, it) }
-    val prefix = if (question != null) {
-        buildString {
-            append("第 ")
-            append(question.number.ifBlank { warning.questionNumber ?: "-" })
-            append(" 题")
-            append(" · ")
-            append((if (question.isMatching) "B 型题" else typeLabel(question.type)))
-            val category = question.category.trim()
-            if (category.isNotBlank()) {
-                append(" · ")
-                append(category)
-            }
-        }
-    } else if (warning.questionNumber.isNullOrBlank()) {
-        "全局提示"
     } else {
-        "第 ${warning.questionNumber} 题"
+        Modifier
     }
-    return "$prefix：${displayImportWarningMessage(warning.message)}"
-}
-
-private fun mergeAiWarnings(
-    currentWarnings: List<ImportWarning>,
-    aiWarnings: List<ImportWarning>,
-    processedQuestions: List<Question>
-): List<ImportWarning> {
-    val processedIds = processedQuestions.map { it.id }.toSet()
-    val processedNumbers = processedQuestions.map { normalizeQuestionNumber(it.number) }.toSet()
-    val keptWarnings = currentWarnings.filterNot { warning ->
-        if (!isAiImportWarning(warning)) return@filterNot false
-        val warningQuestionId = aiWarningQuestionId(warning)
-        if (warningQuestionId != null) warningQuestionId in processedIds
-        else normalizeQuestionNumber(warning.questionNumber.orEmpty()) in processedNumbers
-    }
-    return dedupeImportWarnings(keptWarnings + aiWarnings)
-}
-
-private fun dedupeImportWarnings(warnings: List<ImportWarning>): List<ImportWarning> {
-    val seen = mutableSetOf<String>()
-    return warnings.filter { warning ->
-        val key = listOf(
-            warning.level.name,
-            normalizeQuestionNumber(warning.questionNumber.orEmpty()),
-            importWarningQuestionId(warning) ?: aiWarningQuestionId(warning).orEmpty(),
-            normalizeImportWarningForDedupe(warning.message)
-        ).joinToString("|")
-        seen.add(key)
-    }
-}
-
-private fun refreshImportWarningsForQuestions(
-    currentWarnings: List<ImportWarning>,
-    questions: List<Question>
-): List<ImportWarning> {
-    val preservedWarnings = currentWarnings.filterNot(::isReplaceableLocalImportWarning)
-    return dedupeImportWarnings(
-        preservedWarnings + validateQuestionsWithIdMarkers(questions) + duplicateQuestionNumberWarnings(questions)
-    )
-}
-
-private fun validateQuestionsWithIdMarkers(questions: List<Question>): List<ImportWarning> {
-    return questions.flatMap { question ->
-        ImportValidator.validate(listOf(question)).map { warning ->
-            warning.copy(message = warning.message.withImportWarningQuestionId(question.id))
-        }
-    }
-}
-
-private fun String.withImportWarningQuestionId(questionId: String): String {
-    return "${displayImportWarningMessage(this)}；$IMPORT_WARNING_ID_MARKER$questionId"
-}
-
-private fun isReplaceableLocalImportWarning(warning: ImportWarning): Boolean {
-    val message = displayImportWarningMessage(warning.message)
-    return message in replaceableLocalImportWarningMessages ||
-        message.startsWith("同一分区/题型内题号重复") ||
-        message.startsWith("图片标记 [[SHIROHA_IMAGE:") ||
-        (message.startsWith("本题绑定了 ") && message.contains("张图片")) ||
-        isMultiBlankLocalWarning(message)
-}
-
-private fun isMultiBlankLocalWarning(message: String): Boolean {
-    return (message.contains("个题空") && (
-        message.contains("未识别逐空答案") ||
-            message.contains("答案数量无法对应") ||
-            message.contains("当前配置了")
-        )) || message == "多空填空题存在未配置答案的题空"
-}
-
-private val replaceableLocalImportWarningMessages = setOf(
-    "题干为空",
-    "单选题缺少足够选项",
-    "单选题未识别到答案",
-    "单选题出现多个答案",
-    "多选题缺少足够选项",
-    "多选题未识别到答案",
-    "答案选项不在当前题目选项范围内",
-    "判断题缺少对/错选项，已尝试自动补全",
-    "判断题未识别到答案",
-    "判断题答案不是标准对/错标记",
-    "主观题未识别到参考答案"
-)
-
-private fun normalizeImportWarningForDedupe(message: String): String {
-    return displayImportWarningMessage(message)
-        .replace(Regex("\\s+"), "")
-        .trim('；', ';', '。', ' ', '\n', '\t')
-}
-
-private fun isAiImportWarning(warning: ImportWarning): Boolean {
-    return warning.message.startsWith("AI建议") || warning.message.startsWith("AI 建议")
-}
-
-private fun aiWarningQuestionId(warning: ImportWarning): String? {
-    return markerValue(warning.message, AI_WARNING_ID_MARKER)
-}
-
-private fun importWarningQuestionId(warning: ImportWarning): String? {
-    return markerValue(warning.message, IMPORT_WARNING_ID_MARKER)
-}
-
-private fun markerValue(message: String, marker: String): String? {
-    val markerIndex = message.indexOf(marker)
-    if (markerIndex < 0) return null
-    return message.substring(markerIndex + marker.length)
-        .substringBefore(' ')
-        .substringBefore('；')
-        .substringBefore(';')
-        .trim()
-        .takeIf { it.isNotBlank() }
-}
-
-private fun warningBelongsToQuestion(warning: ImportWarning, question: Question): Boolean {
-    val warningQuestionId = importWarningQuestionId(warning) ?: aiWarningQuestionId(warning)
-    if (warningQuestionId != null) return warningQuestionId == question.id
-    return normalizeQuestionNumber(warning.questionNumber.orEmpty()) == normalizeQuestionNumber(question.number)
-}
-
-private fun aiWarningBelongsToQuestion(warning: ImportWarning, question: Question): Boolean {
-    return warningBelongsToQuestion(warning, question)
-}
-
-private fun displayImportWarningMessage(message: String): String {
-    val markerIndex = listOf(
-        message.indexOf(AI_WARNING_ID_MARKER),
-        message.indexOf(IMPORT_WARNING_ID_MARKER)
-    ).filter { it >= 0 }.minOrNull() ?: return message
-    return message.substring(0, markerIndex).trimEnd('；', ';', ' ', '\n', '\t')
-}
-
-private fun canApplyAiSuggestion(suggestion: AiReviewSuggestion): Boolean {
-    return suggestion.canApply && !suggestion.riskLevel.equals("hard_error", ignoreCase = true)
-}
-
-private fun isActionableAiSuggestion(suggestion: AiReviewSuggestion): Boolean {
-    val hasStructuredSuggestion = suggestion.suggestedType != null ||
-        suggestion.suggestedAnswer.isNotEmpty() ||
-        suggestion.suggestedQuestion != null ||
-        suggestion.suggestedOptions.isNotEmpty() ||
-        suggestion.suggestedAnalysis != null
-    val pureOk = suggestion.status.equals("ok", ignoreCase = true) &&
-        suggestion.issueTypes.isEmpty() &&
-        !suggestion.needHumanReview &&
-        !canApplyAiSuggestion(suggestion) &&
-        !hasStructuredSuggestion
-    return !pureOk && (
-        !suggestion.status.equals("ok", ignoreCase = true) ||
-            suggestion.needHumanReview ||
-            canApplyAiSuggestion(suggestion) ||
-            suggestion.issueTypes.isNotEmpty() ||
-            hasStructuredSuggestion
-        )
-}
-
-private fun mergeAiReviewSuggestions(
-    current: List<AiReviewSuggestion>,
-    incoming: List<AiReviewSuggestion>,
-    processedQuestions: List<Question>
-): List<AiReviewSuggestion> {
-    val processedIds = processedQuestions.map { it.id }.toSet()
-    val kept = current.filterNot { it.questionId in processedIds }
-    return kept + incoming.filter(::isActionableAiSuggestion)
-}
-
-private fun aiSuggestionApplySummary(suggestion: AiReviewSuggestion): String {
-    val parts = mutableListOf<String>()
-    suggestion.suggestedType?.let { parts += "题型→${suggestedTypeLabel(it)}" }
-    if (suggestion.suggestedAnswer.isNotEmpty()) parts += "答案→${suggestion.suggestedAnswer.joinToString("")}"
-    if (suggestion.suggestedQuestion != null) parts += "题干"
-    if (suggestion.suggestedOptions.isNotEmpty()) parts += "选项 ${suggestion.suggestedOptions.size} 项"
-    if (suggestion.suggestedAnalysis != null) parts += "解析"
-    return parts.joinToString("、")
-}
-
-private fun suggestedTypeLabel(type: String): String = when (type.lowercase()) {
-    "single" -> "单选题"
-    "multiple" -> "多选题"
-    "judge" -> "判断题"
-    "blank" -> "填空题"
-    "short" -> "简答题"
-    else -> type
-}
-
-private fun applyAiReviewSuggestion(question: Question, suggestion: AiReviewSuggestion): Question {
-    // 复合题必须逐空校验，普通单题 AI 建议不能覆盖其答案结构。
-    if (question.type == QuestionType.CLOZE) return question
-    var next = question
-    suggestion.suggestedType?.let { typeText ->
-        suggestedQuestionType(typeText)?.let { targetType ->
-            next = normalizeAfterTypeChange(next, targetType)
-        }
-    }
-    suggestion.suggestedQuestion?.let { suggestedQuestion ->
-        next = next.copy(question = suggestedQuestion)
-    }
-    if (suggestion.suggestedOptions.isNotEmpty() &&
-        next.options.none { com.yiqiu.shirohaquiz.importer.model.OptionPictures.has(it.text) }) {
-        next = next.copy(options = suggestion.suggestedOptions)
-    } else if (next.type == QuestionType.JUDGE && next.options.isEmpty()) {
-        next = next.copy(options = defaultJudgeOptions())
-    }
-    if (suggestion.suggestedAnswer.isNotEmpty()) {
-        next = next.copy(
-            answer = normalizeSuggestedAnswer(suggestion.suggestedAnswer, next.type),
-            blankAnswers = emptyList()
-        )
-    }
-    suggestion.suggestedAnalysis?.let { suggestedAnalysis ->
-        next = next.copy(analysis = suggestedAnalysis)
-    }
-    return next
-}
-
-private fun suggestedQuestionType(type: String): QuestionType? = when (type.trim().lowercase()) {
-    "single", "单选", "单选题" -> QuestionType.SINGLE
-    "multiple", "multi", "多选", "多选题" -> QuestionType.MULTIPLE
-    "judge", "true_false", "判断", "判断题" -> QuestionType.JUDGE
-    "blank", "填空", "填空题" -> QuestionType.BLANK
-    "short", "essay", "简答", "简答题" -> QuestionType.SHORT
-    else -> null
-}
-
-private fun normalizeSuggestedAnswer(answer: List<String>, type: QuestionType): List<String> {
-    val normalized = answer
-        .flatMap { item -> item.split(',', '，', '、', '/', ' ') }
-        .map { it.trim().uppercase() }
-        .filter { it.isNotBlank() }
-    return when (type) {
-        QuestionType.SINGLE -> normalized.take(1)
-        QuestionType.JUDGE -> normalized.map { value ->
-            when (value) {
-                "正确", "对", "TRUE", "T" -> "A"
-                "错误", "错", "FALSE", "F" -> "B"
-                else -> value.take(1)
-            }
-        }.take(1)
-        QuestionType.MULTIPLE -> normalized.distinct().sorted()
-        else -> normalized
-    }
-}
-
-private fun analysisTargetQuestions(
-    questions: List<Question>,
-    anomalyQuestions: List<Question>,
-    onlyAnomaly: Boolean
-): List<Question> {
-    val source = if (onlyAnomaly) anomalyQuestions else questions
-    return source.filter(::shouldApplyAiAnalysis)
-}
-
-private fun shouldApplyAiAnalysis(question: Question): Boolean {
-    val clean = question.analysis.trim()
-    val missingOrShortAnalysis = clean.isBlank() || clean.length < 20 || clean == "无" || clean == "暂无解析"
-    val subjectiveMissingAnswer = question.type == QuestionType.SHORT && question.answer.isEmpty() && question.options.isEmpty()
-    return missingOrShortAnalysis || subjectiveMissingAnswer
-}
-
-private fun applyAiAnalysisSuggestion(question: Question, generatedAnalysis: String): Question {
-    val clean = generatedAnalysis.trim()
-    if (clean.isBlank()) return question
-    return if (question.type == QuestionType.SHORT && question.answer.isEmpty() && question.options.isEmpty()) {
-        question.copy(
-            answer = listOf(clean),
-            analysis = clean
-        )
-    } else {
-        question.copy(analysis = clean)
-    }
-}
-
-
-
-private fun duplicateQuestionNumberWarnings(questions: List<Question>): List<ImportWarning> {
-    val duplicateGroups = questions
-        .filter { it.number.trim().isNotBlank() }
-        .groupBy { duplicateQuestionNumberScopeKey(it) }
-        .filterValues { it.size > 1 }
-    return duplicateGroups.values.flatten().map { question ->
-        ImportWarning(
-            level = WarningLevel.WARNING,
-            questionNumber = question.number,
-            message = "同一分区/题型内题号重复：建议人工确认。导入预览已按内部题目ID区分，避免仅按题号混淆。；$IMPORT_WARNING_ID_MARKER${question.id}"
-        )
-    }
-}
-
-private fun duplicateQuestionNumberScopeKey(question: Question): String {
-    return listOf(
-        normalizeQuestionCategoryScope(question.category),
-        question.type.name,
-        normalizeQuestionNumber(question.number)
-    ).joinToString("|")
-}
-
-private fun normalizeQuestionCategoryScope(category: String): String {
-    return category.trim().replace(Regex("""\s+"""), " ")
-}
-
-private fun normalizeQuestionNumber(number: String): String {
-    val clean = number.trim()
-    val trimmedZero = clean.trimStart('0')
-    return trimmedZero.ifBlank { clean }
-}
-
-private enum class ReviewFilter {
-    ALL,
-    ANOMALY,
-    NO_ANSWER,
-    MISSING_ANALYSIS,
-    IMAGE,
-    IMAGE_ISSUE,
-    HARD_ERROR,
-    AI_REVIEWED,
-    AI_SUGGESTION,
-    AI_APPLICABLE,
-    AI_NEED_REVIEW,
-    AI_HARD_ERROR,
-    AI_ANALYZED
-}
-
-private fun reviewFilterFromName(name: String): ReviewFilter {
-    return runCatching { ReviewFilter.valueOf(name) }.getOrDefault(ReviewFilter.ALL)
-}
-
-private fun reviewFilterLabel(filter: ReviewFilter): String = when (filter) {
-    ReviewFilter.ALL -> "全部"
-    ReviewFilter.ANOMALY -> "仅异常"
-    ReviewFilter.NO_ANSWER -> "仅无答案"
-    ReviewFilter.MISSING_ANALYSIS -> "缺/短解析"
-    ReviewFilter.IMAGE -> "仅图片题"
-    ReviewFilter.IMAGE_ISSUE -> "图片异常"
-    ReviewFilter.HARD_ERROR -> "仅硬错误"
-    ReviewFilter.AI_REVIEWED -> "AI已核对"
-    ReviewFilter.AI_SUGGESTION -> "仅AI建议"
-    ReviewFilter.AI_APPLICABLE -> "仅可采纳"
-    ReviewFilter.AI_NEED_REVIEW -> "仅需确认"
-    ReviewFilter.AI_HARD_ERROR -> "AI硬错误"
-    ReviewFilter.AI_ANALYZED -> "AI已补解析"
-}
-
-private fun reviewFilterCount(
-    questions: List<Question>,
-    warnings: List<ImportWarning>,
-    aiSuggestions: List<AiReviewSuggestion> = emptyList(),
-    aiReviewedQuestionIds: List<String> = emptyList(),
-    aiAnalyzedQuestionIds: List<String> = emptyList(),
-    aiAnalysisAppliedQuestionIds: List<String> = emptyList(),
-    filter: ReviewFilter
-): Int {
-    if (filter == ReviewFilter.ALL) return questions.size
-    return questions.indices.count { index ->
-        val question = questions[index]
-        questionMatchesFilter(
-            question = question,
-            warnings = warningsForQuestion(question, warnings),
-            filter = filter,
-            aiSuggestions = aiSuggestionsForQuestion(question, aiSuggestions),
-            aiReviewedQuestionIds = aiReviewedQuestionIds,
-            aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-            aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-        )
-    }
-}
-
-private fun firstMatchingQuestionIndex(
-    questions: List<Question>,
-    warnings: List<ImportWarning>,
-    aiSuggestions: List<AiReviewSuggestion> = emptyList(),
-    aiReviewedQuestionIds: List<String> = emptyList(),
-    aiAnalyzedQuestionIds: List<String> = emptyList(),
-    aiAnalysisAppliedQuestionIds: List<String> = emptyList(),
-    filter: ReviewFilter
-): Int? {
-    if (filter == ReviewFilter.ALL) return questions.indices.firstOrNull()
-    return questions.indices.firstOrNull { index ->
-        val question = questions[index]
-        questionMatchesFilter(
-            question = question,
-            warnings = warningsForQuestion(question, warnings),
-            filter = filter,
-            aiSuggestions = aiSuggestionsForQuestion(question, aiSuggestions),
-            aiReviewedQuestionIds = aiReviewedQuestionIds,
-            aiAnalyzedQuestionIds = aiAnalyzedQuestionIds,
-            aiAnalysisAppliedQuestionIds = aiAnalysisAppliedQuestionIds
-        )
-    }
-}
-
-private fun warningsForQuestion(question: Question, warnings: List<ImportWarning>): List<ImportWarning> {
-    return dedupeImportWarnings(
-        warnings.filter { warning ->
-            warningBelongsToQuestion(warning, question)
-        }
-    )
-}
-
-private fun questionMatchesFilter(
-    question: Question,
-    warnings: List<ImportWarning>,
-    filter: ReviewFilter,
-    aiSuggestions: List<AiReviewSuggestion> = emptyList(),
-    aiReviewedQuestionIds: List<String> = emptyList(),
-    aiAnalyzedQuestionIds: List<String> = emptyList(),
-    aiAnalysisAppliedQuestionIds: List<String> = emptyList()
-): Boolean {
-    return when (filter) {
-        ReviewFilter.ALL -> true
-        ReviewFilter.ANOMALY -> hasReviewAnomaly(question, warnings)
-        ReviewFilter.NO_ANSWER -> question.answer.isEmpty()
-        ReviewFilter.MISSING_ANALYSIS -> shouldApplyAiAnalysis(question)
-        ReviewFilter.IMAGE -> ImportImageReviewSupport.isImageQuestion(question)
-        ReviewFilter.IMAGE_ISSUE -> ImportValidator.hasImageIssue(question)
-        ReviewFilter.HARD_ERROR -> hasHardReviewError(question, warnings)
-        ReviewFilter.AI_REVIEWED -> question.id in aiReviewedQuestionIds.toSet()
-        ReviewFilter.AI_SUGGESTION -> aiSuggestions.any(::isActionableAiSuggestion)
-        ReviewFilter.AI_APPLICABLE -> aiSuggestions.any(::canApplyAiSuggestion)
-        ReviewFilter.AI_NEED_REVIEW -> aiSuggestions.any(::isNeedHumanReviewAiSuggestion)
-        ReviewFilter.AI_HARD_ERROR -> aiSuggestions.any(::isHardErrorAiSuggestion)
-        ReviewFilter.AI_ANALYZED -> question.id in aiAnalysisAppliedQuestionIds.toSet()
-    }
-}
-
-private fun hasReviewAnomaly(question: Question, warnings: List<ImportWarning>): Boolean {
-    return hasSoftReviewWarning(question, warnings) || hasHardReviewError(question, warnings)
-}
-
-private fun hasSoftReviewWarning(question: Question, warnings: List<ImportWarning>): Boolean {
-    val hasWarning = warnings.any { it.level == WarningLevel.WARNING }
-    val choiceType = question.type in listOf(QuestionType.SINGLE, QuestionType.MULTIPLE)
-    val optionCountWarning = choiceType && question.options.size == 1
-    return hasWarning || question.answer.isEmpty() || optionCountWarning
-}
-
-private fun hasHardReviewError(question: Question, warnings: List<ImportWarning>): Boolean {
-    if (warnings.any { it.level == WarningLevel.ERROR }) return true
-    if (question.question.isBlank()) return true
-    val choiceType = question.type in listOf(QuestionType.SINGLE, QuestionType.MULTIPLE)
-    if (choiceType && question.options.isEmpty()) return true
-    if (question.type == QuestionType.SINGLE && question.answer.size > 1) return true
-    if (choiceType && question.answer.isNotEmpty()) {
-        val optionKeys = question.options.map { it.key.uppercase() }.toSet()
-        if (optionKeys.isNotEmpty() && question.answer.any { it.uppercase() !in optionKeys }) return true
-    }
-    if (question.type == QuestionType.JUDGE && question.answer.isNotEmpty()) {
-        val allowed = setOf("A", "B", "正确", "错误", "对", "错")
-        if (question.answer.any { it.uppercase() !in allowed }) return true
-    }
-    return false
-}
-
-private fun previousIndexInList(indices: List<Int>, currentIndex: Int): Int? {
-    if (indices.isEmpty()) return null
-    return indices.lastOrNull { it < currentIndex } ?: indices.lastOrNull()
-}
-
-private fun nextIndexInList(indices: List<Int>, currentIndex: Int): Int? {
-    if (indices.isEmpty()) return null
-    return indices.firstOrNull { it > currentIndex } ?: indices.firstOrNull()
-}
-
-@Composable
-private fun ReviewFilteredJumpList(
-    questions: List<Question>,
-    indices: List<Int>,
-    currentIndex: Int,
-    warnings: List<ImportWarning>,
-    onIndexChange: (Int) -> Unit,
-    onEditQuestion: (Int) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    GlassCard(modifier = modifier) {
-        Text(
-            text = "当前筛选列表",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(Modifier.height(10.dp))
-        val pageSize = 5
-        val currentPosition = indices.indexOf(currentIndex).takeIf { it >= 0 } ?: 0
-        val pageStart = (currentPosition / pageSize) * pageSize
-        val pageEnd = (pageStart + pageSize).coerceAtMost(indices.size)
-        val pageIndices = indices.subList(pageStart, pageEnd)
-
-        pageIndices.forEach { index ->
-            val question = questions[index]
-            val warningCount = warningsForQuestion(question, warnings).count { it.level != WarningLevel.NORMAL }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(ShirohaRadius.Md),
-                color = if (index == currentIndex) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardWhite78,
-                border = BorderStroke(
-                    1.dp,
-                    if (index == currentIndex) ShirohaColors.LineSelected else ShirohaColors.LineStrong
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .shirohaNoRippleClickable { onIndexChange(index) }
-                    ) {
-                        Text(
-                            text = "第 ${index + 1} 题 · ${(if (question.isMatching) "B 型题" else typeLabel(question.type))} · 答案：${answerDisplayText(question)}",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = question.question.ifBlank { "题干为空" }.take(70),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (warningCount > 0) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "提示 $warningCount 条",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-                    ReviewCompactButton(
-                        icon = Icons.Rounded.Edit,
-                        text = "编辑",
-                        onClick = { onEditQuestion(index) }
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        if (indices.size > pageSize) {
-            NoticeCard(
-                "当前筛选共有 ${indices.size} 题，正在显示第 ${pageStart + 1}-${pageEnd} 条；可用“上一条 / 下一条”继续核对。",
-                warning = false
-            )
-        }
-    }
-}
-
-private fun normalizeAfterTypeChange(question: Question, type: QuestionType): Question {
-    return when (type) {
-        QuestionType.JUDGE -> question.copy(
-            type = type,
-            options = if (question.options.isEmpty()) defaultJudgeOptions() else question.options,
-            answer = normalizeJudgeAnswer(question.answer),
-            blankAnswers = emptyList(),
-            clozeItems = emptyList()
-        )
-        QuestionType.SINGLE,
-        QuestionType.MULTIPLE -> question.copy(type = type, blankAnswers = emptyList(), clozeItems = emptyList())
-        QuestionType.CLOZE -> question.copy(type = type, options = emptyList(), blankAnswers = emptyList())
-        QuestionType.BLANK -> question.copy(type = type, clozeItems = emptyList())
-        QuestionType.SHORT -> question.copy(type = type, blankAnswers = emptyList(), clozeItems = emptyList())
-    }
-}
-
-private fun normalizeJudgeAnswer(answer: List<String>): List<String> {
-    if (answer.isEmpty()) return emptyList()
-    return answer.mapNotNull { value ->
-        when (value.trim().uppercase()) {
-            "A", "正确", "对", "是", "TRUE", "T", "√", "✓", "✔", "✅", "☑" -> "A"
-            "B", "错误", "错", "否", "FALSE", "F", "×", "X", "✘", "✖", "❌", "❎" -> "B"
-            else -> value.trim().takeIf { it.isNotBlank() }
-        }
-    }
-}
-
-private fun defaultJudgeOptions(): List<Option> = listOf(
-    Option("A", "正确"),
-    Option("B", "错误")
-)
-
-private fun nextOptionKey(options: List<Option>): String {
-    val used = options.map { it.key.uppercase() }.toSet()
-    return ('A'..'H').firstOrNull { it.toString() !in used }?.toString() ?: "${options.size + 1}"
-}
-
-private fun parseReviewAnswer(text: String, type: QuestionType): List<String> {
-    val clean = if (type == QuestionType.SHORT) normalizeMultilineEditorText(text) else text.trim()
-    if (clean.isBlank()) return emptyList()
-
-    if (type == QuestionType.BLANK || type == QuestionType.SHORT) return listOf(clean)
-
-    if (type == QuestionType.JUDGE) {
-        normalizeJudgeAnswer(listOf(clean)).takeIf { it.isNotEmpty() }?.let { return it }
-    }
-
-    val compactLetters = clean.uppercase().replace(Regex("[\\s,，、/／;；]+"), "")
-    if (compactLetters.matches(Regex("^[A-H]{1,8}$"))) {
-        return compactLetters.map { it.toString() }.distinct()
-    }
-
-    return clean
-        .replace("，", ",")
-        .replace("、", ",")
-        .replace("/", ",")
-        .replace("／", ",")
-        .replace("；", ",")
-        .replace(";", ",")
-        .split(Regex("[\\s,]+"))
-        .map { token -> token.trim() }
-        .filter { it.isNotBlank() }
-        .flatMap { token ->
-            if (token.uppercase().matches(Regex("^[A-H]{2,8}$"))) {
-                token.uppercase().map { it.toString() }
-            } else {
-                normalizeJudgeAnswer(listOf(token)).ifEmpty { listOf(token.uppercase()) }
-            }
-        }
-        .distinct()
-}
-
-private fun normalizeMultilineEditorText(value: String): String {
-    val normalized = value.replace("\r\n", "\n").replace('\r', '\n')
-    if ('\n' !in normalized && '\t' !in normalized && "```" !in normalized) return normalized.trim()
-    val rows = normalized.split('\n').toMutableList()
-    while (rows.isNotEmpty() && rows.first().isBlank()) rows.removeAt(0)
-    while (rows.isNotEmpty() && rows.last().isBlank()) rows.removeAt(rows.lastIndex)
-    return rows.joinToString("\n")
-}
-
-private fun answerInputText(question: Question): String {
-    if (question.type == QuestionType.JUDGE && question.answer.size == 1) {
-        return when (question.answer.first().trim().uppercase()) {
-            "A", "正确", "对", "是", "TRUE", "T", "√", "✓", "✔", "✅", "☑" -> "正确"
-            "B", "错误", "错", "否", "FALSE", "F", "×", "X", "✘", "✖", "❌", "❎" -> "错误"
-            else -> question.answer.first()
-        }
-    }
-    return question.answer.joinToString(if (question.type == QuestionType.SHORT) "\n\n" else ",")
-}
-
-private fun answerDisplayText(question: Question): String {
-    if (question.type == QuestionType.CLOZE) return ClozeSupport.answerSummary(question)
-    if (MultiBlankSupport.hasStructuredAnswers(question)) {
-        return MultiBlankSupport.expectedAnswerText(question.blankAnswers)
-    }
-    val value = answerInputText(question)
-    return value.ifBlank { "未识别答案" }
-}
-
-private fun typeLabel(type: QuestionType): String = when (type) {
-    QuestionType.SINGLE -> "单选题"
-    QuestionType.MULTIPLE -> "多选题"
-    QuestionType.JUDGE -> "判断题"
-    QuestionType.CLOZE -> "完形填空"
-    QuestionType.BLANK -> "填空题"
-    QuestionType.SHORT -> "简答题"
-}
-
-private fun queryFileName(context: Context, uri: Uri): String {
-    val cursor = context.contentResolver.query(uri, null, null, null, null)
-    cursor?.use {
-        val index = it.getColumnIndex("_display_name")
-        if (index >= 0 && it.moveToFirst()) {
-            return it.getString(index) ?: "未命名文件"
-        }
-    }
-    return uri.lastPathSegment ?: "未命名文件"
-}
-
-private data class ImportFileSizeCheck(
-    val warnMessage: String? = null,
-    val blockMessage: String? = null
-)
-
-private fun checkImportFileSize(context: Context, uri: Uri, fileName: String): ImportFileSizeCheck {
-    val size = queryFileSize(context, uri) ?: return ImportFileSizeCheck()
-    return when {
-        size > IMPORT_FILE_BLOCK_BYTES -> ImportFileSizeCheck(
-            blockMessage = "文件过大：$fileName（约 ${formatFileSize(size)}）。建议先压缩图片、拆分题库，或改用标准文本/Excel/JSON 导入。"
-        )
-        size > IMPORT_FILE_WARN_BYTES -> ImportFileSizeCheck(
-            warnMessage = "文件较大：$fileName（约 ${formatFileSize(size)}），含大图或复杂 Word 内容时可能读取较慢。"
-        )
-        else -> ImportFileSizeCheck()
-    }
-}
-
-private fun queryFileSize(context: Context, uri: Uri): Long? {
-    val cursor = context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-    cursor?.use {
-        val index = it.getColumnIndex(OpenableColumns.SIZE)
-        if (index >= 0 && it.moveToFirst()) {
-            val size = it.getLong(index)
-            if (size > 0) return size
-        }
-    }
-    return null
-}
-
-private fun formatFileSize(bytes: Long): String {
-    val mb = bytes.toDouble() / 1024.0 / 1024.0
-    return if (mb >= 10) {
-        "${mb.roundToInt()} MB"
-    } else {
-        String.format(Locale.ROOT, "%.1f MB", mb)
-    }
-}
-
-private fun readPlainImport(context: Context, uri: Uri, name: String): String? {
-    val extension = name.substringAfterLast('.').lowercase()
-    if (extension !in setOf("txt", "json", "csv", "md")) return null
-    return readImportText(extension == "json") {
-        requireNotNull(context.contentResolver.openInputStream(uri)) { "无法打开文件，请重新选择。" }
-    }
-}
-
-private fun readImportedContent(
-    context: Context,
-    uri: Uri,
-    fileName: String,
-    markerPrefix: String = "img"
-): QuestionImportAssetExtractor.DecodeResult {
-    readPlainImport(context, uri, fileName)?.let { return QuestionImportAssetExtractor.DecodeResult.Success(QuestionImportAssetExtractor.ImportedContent(it)) }
-    val bytes = context.contentResolver.openInputStream(uri)?.use { LimitedImportStream(it).readBytes() }
-        ?: return QuestionImportAssetExtractor.DecodeResult.Failure("文件无法读取，请确认文件仍可访问。")
-    return QuestionImportAssetExtractor.decodeDetailed(context, bytes, fileName, markerPrefix)
-}
-
-private fun readImportedText(context: Context, uri: Uri, fileName: String): TextImportDecoder.DecodeResult {
-    readPlainImport(context, uri, fileName)?.let { return TextImportDecoder.DecodeResult.Success(it) }
-    val bytes = context.contentResolver.openInputStream(uri)?.use { LimitedImportStream(it).readBytes() }
-        ?: return TextImportDecoder.DecodeResult.Failure("文件无法读取，请确认文件仍可访问。")
-    return TextImportDecoder.decodeDetailed(bytes, fileName)
-}
-
-
-private fun sampleAnswerText(): String = """
-1. A
-2. AB
-3. 对
-""".trimIndent()
-
-@Composable
-private fun ImportStepHeroCard() {
-    val density = LocalDensity.current
-    val floatDistancePx = with(density) { ShirohaMotion.HeroFloatDistance.toPx() }
-    val heroFloat = rememberInfiniteTransition(label = "import_illustration_float")
-    val imageOffsetY by heroFloat.animateFloat(
-        initialValue = -floatDistancePx,
-        targetValue = floatDistancePx,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = ShirohaMotion.HeroFloatMillis),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "import_illustration_float_y"
-    )
-
-    val heroModifier = Modifier
-        .height(ShirohaDimens.HeroCardHeight)
-        .then(
-            if (QuizRepository.screenReaderAssistEnabled) {
-                Modifier.clearAndSetSemantics {
-                    contentDescription = "导入流程：第一步导入文件，第二步核对结果，第三步创建题库。当前步骤：导入文件。"
-                }
-            } else {
-                Modifier
-            }
-        )
 
     GlassCard(
         modifier = heroModifier,
-        contentPadding = ShirohaSpacing.Xl
+        contentPadding = ShirohaSpacing.Md
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Lg)
+            horizontalArrangement = Arrangement.spacedBy(ShirohaSpacing.Sm)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                ImportStepPill(index = "1", text = "导入文件", selected = true)
-                ImportStepPill(index = "2", text = "核对结果", selected = false)
-                ImportStepPill(index = "3", text = "创建题库", selected = false)
-            }
-            if (QuizRepository.shirohaModeEnabled) {
-                Box(
-                    modifier = Modifier.size(ShirohaDimens.HeroImageFrameSize),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(R.drawable.illus_import_hint_webp),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(ShirohaDimens.HeroImageFrameSize)
-                            .graphicsLayer { translationY = imageOffsetY }
-                            .alpha(ShirohaDimens.HeroImageAlpha),
-                        contentScale = ContentScale.Fit
-                    )
-                }
-            }
+            ImportStepPill(index = "1", text = "导入文件", selected = activeStep == 1, modifier = Modifier.weight(1f))
+            Text("›", style = MaterialTheme.typography.titleMedium, color = ShirohaColors.TextSecondary)
+            ImportStepPill(index = "2", text = "核对结果", selected = activeStep == 2, modifier = Modifier.weight(1f))
+            Text("›", style = MaterialTheme.typography.titleMedium, color = ShirohaColors.TextSecondary)
+            ImportStepPill(index = "3", text = "创建题库", selected = activeStep == 3, modifier = Modifier.weight(1f))
         }
     }
-}
-
-private enum class ImportSaveMode {
-    NEW_BANK,
-    APPEND_TO_BANK,
-    OVERWRITE_BANK
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun OverwriteBankImportPanel(
-    questions: List<Question>,
-    chapters: List<BankChapter>,
-    onFinished: () -> Unit
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var targetBankId by rememberSaveable { mutableStateOf<String?>(null) }
-    var keepUnmatched by rememberSaveable { mutableStateOf(true) }
-    var preview by remember { mutableStateOf<BankOverwritePreview?>(null) }
-    var previewComputing by remember { mutableStateOf(false) }
-    var showConfirm by remember { mutableStateOf(false) }
-    var showUndoConfirm by remember { mutableStateOf(false) }
-    var isWorking by remember { mutableStateOf(false) }
-    var resultText by remember { mutableStateOf<String?>(null) }
-    var resultIsWarn by remember { mutableStateOf(false) }
-
-    val target = QuizRepository.banks.firstOrNull { it.id == targetBankId }
-        ?: QuizRepository.activeBank()
-        ?: QuizRepository.banks.firstOrNull()
-    val resolvedTargetId = target?.id
-
-    LaunchedEffect(resolvedTargetId, target?.questions, questions) {
-        val currentTarget = QuizRepository.banks.firstOrNull { it.id == resolvedTargetId }
-        if (currentTarget == null || questions.isEmpty()) {
-            preview = null
-            return@LaunchedEffect
-        }
-        previewComputing = true
-        val oldQuestions = currentTarget.questions.toList()
-        preview = withContext(Dispatchers.Default) {
-            BankOverwriteMatcher.preview(oldQuestions, questions)
-        }
-        previewComputing = false
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        NoticeCard(
-            "用本次导入的题目替换目标题库内容。系统按题干与题号自动对齐原题，保留错题集（含掌握状态）、收藏、笔记与已练进度，并在覆盖前自动留存可撤销快照。",
-            warning = false
-        )
-        if (QuizRepository.banks.isEmpty()) {
-            NoticeCard("当前还没有题库可更新，请先选择「新建题库」保存。", warning = true)
-        } else {
-            Text(
-                text = "选择要覆盖更新的目标题库",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuizRepository.banks.forEach { bank ->
-                    val selected = bank.id == resolvedTargetId
-                    ActionPillButton(
-                        icon = Icons.Rounded.Done,
-                        text = bankDisplayPath(bank.groupName, bank.name),
-                        primary = selected,
-                        onClick = {
-                            targetBankId = bank.id
-                            resultText = null
-                        }
-                    )
-                }
-            }
-
-            if (target != null) {
-                val currentTarget = target
-                val bankWrongCount = QuizRepository.wrongBook.count { it.bankId == currentTarget.id }
-                val bankFavoriteCount = QuizRepository.favoriteQuestions.count { it.bankId == currentTarget.id }
-                val p = preview
-                NoticeCard(
-                    buildString {
-                        append("原题库 ${currentTarget.questions.size} 题 → 新题库 ${questions.size} 题\n")
-                        if (previewComputing || p == null) {
-                            append("正在计算新旧题匹配关系…")
-                        } else {
-                            append("匹配原题 ${p.matchedCount} 题 · 新增题 ${p.addedCount} 题 · 未匹配旧题 ${p.unmatchedOldCount} 题\n")
-                        }
-                        append("当前本库错题 $bankWrongCount 道、收藏 $bankFavoriteCount 道")
-                    },
-                    warning = false
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("保留未匹配的旧错题与收藏", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "开启：新文件中未匹配到的旧错题/收藏仍保留（推荐）；关闭：随未匹配旧题一并清理。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = keepUnmatched,
-                        onCheckedChange = { keepUnmatched = it }
-                    )
-                }
-                if (!keepUnmatched && p != null && p.unmatchedOldCount > 0) {
-                    NoticeCard(
-                        "已关闭保护：未匹配的 ${p.unmatchedOldCount} 道旧题若有对应错题/收藏将被移除。",
-                        warning = true
-                    )
-                }
-
-                resultText?.let { NoticeCard(it, warning = resultIsWarn) }
-
-                ActionPillButton(
-                    icon = Icons.Rounded.Refresh,
-                    text = if (isWorking) "正在更新题库…" else "更新选中题库（保留错题）",
-                    primary = true,
-                    enabled = questions.isNotEmpty() && !isWorking && !previewComputing,
-                    onClick = {
-                        resultText = null
-                        showConfirm = true
-                    }
-                )
-                if (resultText != null && resultIsWarn == false) {
-                    ActionPillButton(
-                        icon = Icons.Rounded.PlayArrow,
-                        text = "完成并返回",
-                        primary = false,
-                        onClick = onFinished
-                    )
-                }
-            }
-        }
-
-        if (QuizRepository.hasBankOverwriteSnapshot) {
-            NoticeCard(
-                "可撤销快照：${QuizRepository.lastBankOverwriteSnapshotLabel.orEmpty()}",
-                warning = false
-            )
-            ActionPillButton(
-                icon = Icons.Rounded.Refresh,
-                text = "撤销上次题库覆盖",
-                primary = false,
-                enabled = !isWorking,
-                onClick = { showUndoConfirm = true }
-            )
-        }
-    }
-
-    if (showConfirm && target != null) {
-        val t = target
-        val p = preview
-        AlertDialog(
-            onDismissRequest = { if (!isWorking) showConfirm = false },
-            title = { Text("确认覆盖更新题库？") },
-            text = {
-                Text(
-                    buildString {
-                        append("目标：${bankDisplayPath(t.groupName, t.name)}\n")
-                        append("题量：${t.questions.size} → ${questions.size} 题\n")
-                        if (p != null) {
-                            append("匹配原题：${p.matchedCount} 题（继承原错题/收藏/笔记关联）\n")
-                            append("全新题目：${p.addedCount} 题\n")
-                            append("未匹配旧题：${p.unmatchedOldCount} 题\n")
-                        }
-                        append(
-                            if (keepUnmatched) "错题策略：匹配的更新题目内容，未匹配的旧错题继续保留。\n"
-                            else "错题策略：匹配的更新题目内容，未匹配的旧错题将被清理。\n"
-                        )
-                        append("原题库与错题会先自动留存快照，覆盖后可一键撤销。")
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !isWorking,
-                    onClick = {
-                        showConfirm = false
-                        isWorking = true
-                        scope.launch {
-                            val summary = runCatching {
-                                withContext(Dispatchers.Default) {
-                                    QuizRepository.overwriteBankWithImportedQuestions(
-                                        context = context,
-                                        bankId = t.id,
-                                        newQuestions = questions,
-                                        chapters = chapters,
-                                        keepUnmatchedEntries = keepUnmatched
-                                    )
-                                }
-                            }.getOrNull()
-                            isWorking = false
-                            if (summary != null) {
-                                resultIsWarn = false
-                                resultText = buildString {
-                                    append("更新成功：目标题库现为 ${summary.totalNew} 题。\n")
-                                    append("匹配并刷新 ${summary.alignedCount} 题，新增 ${summary.addedCount} 题，未匹配旧题 ${summary.unmatchedOldCount} 题。\n")
-                                    append("错题集现存 ${summary.keptWrongCount} 题")
-                                    if (summary.removedUnmatchedWrongCount > 0) append("（已清理未匹配 ${summary.removedUnmatchedWrongCount} 题）")
-                                    append("，收藏现存 ${summary.keptFavoriteCount} 题。")
-                                }
-                            } else {
-                                resultIsWarn = true
-                                resultText = "更新失败：题库不存在或导入题目为空，原题库数据未改动。"
-                            }
-                        }
-                    }
-                ) { Text("确认更新") }
-            },
-            dismissButton = {
-                TextButton(enabled = !isWorking, onClick = { showConfirm = false }) { Text("取消") }
-            }
-        )
-    }
-
-    if (showUndoConfirm) {
-        AlertDialog(
-            onDismissRequest = { showUndoConfirm = false },
-            title = { Text("撤销上次题库覆盖？") },
-            text = {
-                Text("将恢复到覆盖前的题库题目、错题与收藏状态（${QuizRepository.lastBankOverwriteSnapshotLabel.orEmpty()}），本次覆盖引入的改动会被还原。")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showUndoConfirm = false
-                    val ok = QuizRepository.undoLastBankOverwrite(context)
-                    resultIsWarn = !ok
-                    resultText = if (ok) {
-                        preview = null
-                        "已撤销上次覆盖：题库、错题与收藏已恢复至覆盖前状态。"
-                    } else {
-                        "撤销失败：未找到有效的覆盖快照文件。"
-                    }
-                }) { Text("确认撤销") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showUndoConfirm = false }) { Text("取消") }
-            }
-        )
-    }
-}
-
-private fun defaultImportBankName(fileName: String): String {
-    return fileName
-        .takeIf { it.isNotBlank() && it != "未选择文件" }
-        ?.substringBeforeLast('.')
-        ?.trim()
-        ?.takeIf { it.isNotBlank() }
-        ?: "导入题库"
 }
 
 @Composable
 private fun ImportStepPill(
     index: String,
     text: String,
-    selected: Boolean
+    selected: Boolean,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(ShirohaRadius.Pill),
         color = if (selected) ShirohaColors.BrandPrimarySoft else ShirohaColors.CardMuted,
-        border = BorderStroke(ShirohaDimens.Hairline, if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft),
-        modifier = Modifier
-            .width(ShirohaDimens.StepPillWidth)
-            .defaultMinSize(minHeight = ShirohaDimens.StepPillMinHeight)
+        border = BorderStroke(
+            ShirohaDimens.Hairline,
+            if (selected) ShirohaColors.LineSelected else ShirohaColors.LineSoft
+        ),
+        modifier = modifier.defaultMinSize(minHeight = 32.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = ShirohaDimens.StepPillHorizontalPadding, vertical = ShirohaDimens.StepPillVerticalPadding),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "$index  $text",
+                text = "$index $text",
                 color = if (selected) MaterialTheme.colorScheme.primary else ShirohaColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
+

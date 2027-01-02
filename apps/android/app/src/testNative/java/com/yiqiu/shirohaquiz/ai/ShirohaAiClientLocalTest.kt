@@ -122,7 +122,47 @@ class ShirohaAiClientLocalTest {
         }
     }
 
-    private fun localRequest(call: (String) -> String): JSONObject {
+    @Test fun visionImportSendsMultimodalContentAndParsesJsonOrPlainTextFallback() {
+        val img = VisionImportImage(
+            mimeType = "image/jpeg",
+            base64Data = "QUJD",
+            markerId = "img_0001",
+            fileName = "exam.jpg"
+        )
+        val body = localRequestWithReply("""{"choices":[{"message":{"content":"{\"text\":\"1. 如图 [[SHIROHA_IMAGE:img_0001]]\\nA. 甲\\nB. 乙\",\"hasDiagram\":true,\"notes\":[\"请核对答案\"]}"}}]}""") { url ->
+            val res = ShirohaAiClient.recognizeQuestionsFromImages(url, "", "gpt-4o-mini", listOf(img), 15)
+            assertTrue(res.text.contains("[[SHIROHA_IMAGE:img_0001]]"))
+            assertTrue(res.hasDiagram)
+            assertEquals(listOf("请核对答案"), res.notes)
+            "ok"
+        }
+        val contentArray = body.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+        assertEquals(2, contentArray.length())
+        assertEquals("text", contentArray.getJSONObject(0).getString("type"))
+        assertTrue(contentArray.getJSONObject(0).getString("text").contains("[[SHIROHA_IMAGE:img_0001]]"))
+        val imagePart = contentArray.getJSONObject(1)
+        assertEquals("image_url", imagePart.getString("type"))
+        assertEquals("data:image/jpeg;base64,QUJD", imagePart.getJSONObject("image_url").getString("url"))
+
+        val fallback = ShirohaAiClient.parseVisionImportResult("```\n1. 兜底题干\nA. 一\nB. 二\n```")
+        assertTrue(fallback.text.contains("1. 兜底题干"))
+        assertTrue(fallback.notes.isNotEmpty())
+    }
+
+    @Test fun visionImportValidatesImageCountBounds() {
+        assertThrows(IllegalStateException::class.java) {
+            ShirohaAiClient.recognizeQuestionsFromImages("http://127.0.0.1:9999", "", "vision", emptyList(), 15)
+        }
+        val seven = (1..7).map { VisionImportImage("image/jpeg", "QUJD", "img_000$it") }
+        assertThrows(IllegalStateException::class.java) {
+            ShirohaAiClient.recognizeQuestionsFromImages("http://127.0.0.1:9999", "", "vision", seven, 15)
+        }
+    }
+
+    private fun localRequest(call: (String) -> String): JSONObject =
+        localRequestWithReply("""{"choices":[{"message":{"content":"connected"}}]}""", call)
+
+    private fun localRequestWithReply(replyJson: String, call: (String) -> String): JSONObject {
         val executor = Executors.newSingleThreadExecutor()
         try {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
@@ -139,7 +179,7 @@ class ShirohaAiClientLocalTest {
                         }
                         val length = headers.first { it.startsWith("Content-Length:", true) }.substringAfter(':').trim().toInt()
                         val body = reader.readUtf8(length.toLong())
-                        val response = """{"choices":[{"message":{"content":"connected"}}]}""".toByteArray()
+                        val response = replyJson.toByteArray()
                         socket.getOutputStream().apply {
                             write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${response.size}\r\nConnection: close\r\n\r\n".toByteArray())
                             write(response)
@@ -149,11 +189,11 @@ class ShirohaAiClientLocalTest {
                     }
                 }
                 val result = call("http://127.0.0.1:${server.localPort}")
-                assertTrue(result.contains("connected"))
+                assertTrue(result.isNotBlank())
                 val (headers, body) = received.get(5, TimeUnit.SECONDS)
                 assertEquals("POST /v1/chat/completions HTTP/1.1", headers.first())
                 assertFalse(headers.any { it.startsWith("Authorization:", true) })
-                assertEquals("fake-local", JSONObject(body).getString("model"))
+                assertTrue(JSONObject(body).getString("model").isNotBlank())
                 return JSONObject(body)
             }
         } finally { executor.shutdownNow() }

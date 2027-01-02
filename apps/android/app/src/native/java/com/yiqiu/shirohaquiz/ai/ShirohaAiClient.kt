@@ -75,6 +75,19 @@ data class AiRefactorResult(
     val usedCleanTextFallback: Boolean = false
 )
 
+data class VisionImportImage(
+    val mimeType: String,
+    val base64Data: String,
+    val markerId: String,
+    val fileName: String = ""
+)
+
+data class AiVisionImportResult(
+    val text: String,
+    val hasDiagram: Boolean = false,
+    val notes: List<String> = emptyList()
+)
+
 object ShirohaAiClient {
     internal fun requestStructuredJson(
         apiBaseUrl: String,
@@ -473,12 +486,122 @@ object ShirohaAiClient {
         return requestChatCompletion(apiBaseUrl, apiKey, modelName, PromptTask.ASK.compose(prompt, prompts), content.toString(), timeoutSeconds, sessionId = sessionId)
     }
 
+    internal fun recognizeQuestionsFromImages(
+        apiBaseUrl: String,
+        apiKey: String,
+        modelName: String,
+        images: List<VisionImportImage>,
+        timeoutSeconds: Int = DEFAULT_AI_TIMEOUT_SECONDS,
+        onCall: (okhttp3.Call) -> Unit = {}
+    ): AiVisionImportResult {
+        validateConfig(apiBaseUrl, apiKey, modelName)
+        checkAiInput(images.isNotEmpty()) { "请至少选择 1 张题目图片。" }
+        checkAiInput(images.size <= 6) { "单次 AI 识图最多支持 6 张图片，请分批识别。" }
+
+        val instruction = buildString {
+            appendLine("请将以下 ${images.size} 张题目照片或截图转写为标准题库文本。")
+            appendLine("若某张图包含题目必需的配图、几何图、电路图、坐标图或图表，请在对应题干/解析位置插入对应的占位标记：")
+            images.forEachIndexed { idx, img ->
+                val label = img.fileName.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
+                appendLine("- 第 ${idx + 1} 张图$label：[[SHIROHA_IMAGE:${img.markerId}]]")
+            }
+            append("仅返回规定 JSON，不要 Markdown 代码块。")
+        }
+
+        val userContent = JSONArray().put(
+            JSONObject()
+                .put("type", "text")
+                .put("text", instruction)
+        )
+        images.forEach { img ->
+            userContent.put(
+                JSONObject()
+                    .put("type", "image_url")
+                    .put(
+                        "image_url",
+                        JSONObject().put("url", "data:${img.mimeType};base64,${img.base64Data}")
+                    )
+            )
+        }
+
+        val content = requestChatCompletionWithContent(
+            apiBaseUrl = apiBaseUrl,
+            apiKey = apiKey,
+            modelName = modelName,
+            systemPrompt = AiPrompts.AI_VISION_IMPORT_SYSTEM_PROMPT,
+            userContent = userContent,
+            timeoutSeconds = timeoutSeconds.coerceIn(15, 180),
+            onCall = onCall
+        )
+        return parseVisionImportResult(content)
+    }
+
+    internal fun parseVisionImportResult(content: String): AiVisionImportResult {
+        val raw = content.trim()
+        val parsedJson = runCatching { JSONObject(extractJsonObject(raw)) }.getOrNull()
+        if (parsedJson != null && parsedJson.has("text")) {
+            val text = parsedJson.optString("text").trim()
+            if (text.isBlank()) {
+                throw IllegalStateException("AI 识图未返回有效题目文本，请换用更清晰的图片或检查模型是否支持视觉输入。")
+            }
+            val notesArray = parsedJson.optJSONArray("notes") ?: JSONArray()
+            val notes = (0 until notesArray.length())
+                .map { notesArray.optString(it).trim() }
+                .filter { it.isNotBlank() }
+            return AiVisionImportResult(
+                text = text,
+                hasDiagram = parsedJson.optBoolean("hasDiagram", false),
+                notes = notes
+            )
+        }
+
+        val fallbackText = raw
+            .removePrefix("```json")
+            .removePrefix("```markdown")
+            .removePrefix("```text")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        if (fallbackText.isBlank()) {
+            throw IllegalStateException("AI 识图返回为空，请检查模型是否支持视觉输入。")
+        }
+        return AiVisionImportResult(
+            text = fallbackText,
+            hasDiagram = fallbackText.contains("[[SHIROHA_IMAGE:"),
+            notes = listOf("模型未按 JSON 返回，已自动采用纯文本结果。")
+        )
+    }
+
     private fun requestChatCompletion(
         apiBaseUrl: String,
         apiKey: String,
         modelName: String,
         systemPrompt: String,
         userPayload: String,
+        timeoutSeconds: Int,
+        maxTokens: Int? = null,
+        headers: Map<String, String> = QuizRepository.headersFor(apiBaseUrl),
+        sessionId: String = AiHeaders.session(),
+        onCall: (okhttp3.Call) -> Unit = {}
+    ): String = requestChatCompletionWithContent(
+        apiBaseUrl = apiBaseUrl,
+        apiKey = apiKey,
+        modelName = modelName,
+        systemPrompt = systemPrompt,
+        userContent = userPayload,
+        timeoutSeconds = timeoutSeconds,
+        maxTokens = maxTokens,
+        headers = headers,
+        sessionId = sessionId,
+        onCall = onCall
+    )
+
+    private fun requestChatCompletionWithContent(
+        apiBaseUrl: String,
+        apiKey: String,
+        modelName: String,
+        systemPrompt: String,
+        userContent: Any,
         timeoutSeconds: Int,
         maxTokens: Int? = null,
         headers: Map<String, String> = QuizRepository.headersFor(apiBaseUrl),
@@ -497,7 +620,7 @@ object ShirohaAiClient {
                     "messages",
                     JSONArray()
                         .put(JSONObject().put("role", "system").put("content", systemPrompt.trim()))
-                        .put(JSONObject().put("role", "user").put("content", userPayload))
+                        .put(JSONObject().put("role", "user").put("content", userContent))
                 )
             if (maxTokens != null) body.put("max_tokens", maxTokens)
 
