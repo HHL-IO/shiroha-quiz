@@ -20,7 +20,8 @@ import kotlin.math.max
  */
 object QuestionImageAssetManager {
     private const val MAX_REMOTE_BYTES = 3_000_000
-    private const val REMOTE_TIMEOUT_MS = 2_500
+    private const val REMOTE_TIMEOUT_MS = 6_000
+    private const val MAX_REMOTE_REDIRECTS = 3
 
     data class IngestResult(
         val entry: QuestionImportAssetExtractor.ExtractedImportImage,
@@ -170,36 +171,86 @@ object QuestionImageAssetManager {
             ?.takeIf { it.isNotEmpty() }
     }
 
-    /** 仅在用户显式开启外链抓取时调用；不做登录态请求、严格超时并限制体积。 */
+    /** 仅在用户显式开启外链抓取时调用；不做登录态请求、严格超时、限制重定向与体积，并校验图片魔数。 */
     fun fetchRemoteImage(src: String): ByteArray? {
-        val lower = src.trim().lowercase(Locale.ROOT)
-        if (!lower.startsWith("https://") && !lower.startsWith("http://")) return null
+        var currentUrl = src.trim()
+        if (!isAllowedRemoteUrl(currentUrl)) return null
         return runCatching {
-            val conn = URL(src).openConnection() as HttpURLConnection
-            conn.connectTimeout = REMOTE_TIMEOUT_MS
-            conn.readTimeout = REMOTE_TIMEOUT_MS
-            conn.instanceFollowRedirects = true
-            conn.requestMethod = "GET"
-            try {
-                val mime = conn.contentType?.lowercase(Locale.ROOT).orEmpty()
-                if (!mime.startsWith("image/")) return null
-                if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-                val declared = conn.contentLengthLong
-                if (declared > MAX_REMOTE_BYTES) return null
-                conn.inputStream.use { stream ->
-                    val buffer = ByteArrayOutputStreamLimited(MAX_REMOTE_BYTES)
-                    val chunk = ByteArray(8192)
-                    while (true) {
-                        val read = stream.read(chunk)
-                        if (read <= 0) break
-                        buffer.write(chunk, 0, read)
+            var redirects = 0
+            while (true) {
+                val conn = URL(currentUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = REMOTE_TIMEOUT_MS
+                conn.readTimeout = REMOTE_TIMEOUT_MS
+                conn.instanceFollowRedirects = false
+                conn.requestMethod = "GET"
+                conn.setRequestProperty(
+                    "User-Agent",
+                    "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36"
+                )
+                conn.setRequestProperty("Accept", "image/*,*/*;q=0.8")
+                try {
+                    val code = conn.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        if (redirects >= MAX_REMOTE_REDIRECTS) return null
+                        val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                        if (location.isEmpty()) return null
+                        val nextUrl = URL(URL(currentUrl), location).toString()
+                        if (!isAllowedRemoteUrl(nextUrl)) return null
+                        currentUrl = nextUrl
+                        redirects++
+                        continue
                     }
-                    buffer.toByteArray().takeIf { it.isNotEmpty() }
+                    if (code != HttpURLConnection.HTTP_OK) return null
+                    val mime = conn.contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT).orEmpty()
+                    if (mime == "image/svg+xml") return null
+                    val mimeAllowed = mime.isEmpty() || mime == "application/octet-stream" || mime.startsWith("image/")
+                    if (!mimeAllowed) return null
+                    val declared = conn.contentLengthLong
+                    if (declared > MAX_REMOTE_BYTES) return null
+                    val bytes = conn.inputStream.use { stream ->
+                        val buffer = ByteArrayOutputStreamLimited(MAX_REMOTE_BYTES)
+                        val chunk = ByteArray(8192)
+                        while (true) {
+                            val read = stream.read(chunk)
+                            if (read <= 0) break
+                            buffer.write(chunk, 0, read)
+                        }
+                        buffer.toByteArray()
+                    }
+                    return bytes.takeIf { it.isNotEmpty() && hasSupportedImageMagic(it) }
+                } finally {
+                    conn.disconnect()
                 }
-            } finally {
-                conn.disconnect()
             }
+            @Suppress("UNREACHABLE_CODE")
+            null
         }.getOrNull()
+    }
+
+    private fun isAllowedRemoteUrl(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.ROOT)
+        return lower.startsWith("https://") || lower.startsWith("http://")
+    }
+
+    private fun hasSupportedImageMagic(bytes: ByteArray): Boolean {
+        if (bytes.size >= 8 &&
+            bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() && bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte() &&
+            bytes[4] == 0x0D.toByte() && bytes[5] == 0x0A.toByte() && bytes[6] == 0x1A.toByte() && bytes[7] == 0x0A.toByte()
+        ) return true // PNG
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+        ) return true // JPEG
+        if (bytes.size >= 6 &&
+            bytes[0] == 'G'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == '8'.code.toByte() && (bytes[4] == '7'.code.toByte() || bytes[4] == '9'.code.toByte()) &&
+            bytes[5] == 'a'.code.toByte()
+        ) return true // GIF
+        if (bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() && bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        ) return true // WEBP
+        if (bytes.size >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) return true // BMP
+        return false
     }
 
     fun ingest(

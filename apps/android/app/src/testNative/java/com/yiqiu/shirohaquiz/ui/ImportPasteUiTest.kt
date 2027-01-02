@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import com.yiqiu.shirohaquiz.state.QuizRepository
 import com.yiqiu.shirohaquiz.ui.screens.ImportScreen
 import com.yiqiu.shirohaquiz.ui.screens.ImportSourceDraft
@@ -129,6 +130,89 @@ class ImportPasteUiTest {
             click("import_clear_drafts")
             assertFalse("Markers should be removed after clearing drafts", draft.rawText.value.contains("SHIROHA_IMAGE"))
             assertTrue("Draft images should be cleared", draft.importedImages.value.isEmpty())
+        } finally {
+            composeView.disposeComposition()
+            recomposer.cancel()
+            job.cancel()
+            dispatcher.scheduler.runCurrent()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun editingRawTextAfterPastingImagePreservesDraftImages() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        val dispatcher = StandardTestDispatcher()
+        val clock = BroadcastFrameClock()
+        val uiContext = dispatcher + clock
+        val recomposer = Recomposer(uiContext)
+        val job = CoroutineScope(uiContext).launch { recomposer.runRecomposeAndApplyChanges() }
+        val composeView = ComposeView(activity)
+        val looper = shadowOf(Looper.getMainLooper())
+        val draft = ImportSourceDraft()
+        var frame = 0L
+
+        fun pump() {
+            repeat(6) {
+                Snapshot.sendApplyNotifications()
+                dispatcher.scheduler.runCurrent()
+                frame += 1
+                clock.sendFrame(frame * 16_000_000L)
+                looper.idleFor(Duration.ofMillis(16))
+                composeView.measure(
+                    View.MeasureSpec.makeMeasureSpec(1880, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(3008, View.MeasureSpec.EXACTLY)
+                )
+                composeView.layout(0, 0, 1880, 3008)
+                (composeView.getChildAt(0) as? RootForTest)?.measureAndLayoutForTest()
+            }
+        }
+
+        fun collectNodes(): List<SemanticsNode> {
+            val out = mutableListOf<SemanticsNode>()
+            fun walk(node: SemanticsNode) {
+                out.add(node)
+                node.children.forEach(::walk)
+            }
+            (composeView.getChildAt(0) as? RootForTest)?.let { walk(it.semanticsOwner.rootSemanticsNode) }
+            return out
+        }
+
+        val html = """<p>1. 读图选择：<img src="$PNG_DATA_URI" alt="电路图"></p><p>A. 甲</p><p>B. 乙</p>"""
+        val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newHtmlText("题目", "纯文本兜底", html))
+
+        try {
+            QuizRepository.init(activity)
+            composeView.setParentCompositionContext(recomposer)
+            activity.setContentView(composeView)
+            composeView.setContent {
+                ShirohaQuizTheme {
+                    ImportScreen(
+                        sourceDraft = draft,
+                        onImportSaved = {},
+                        onOpenPreference = {},
+                        onOpenDocumentRecognition = {}
+                    )
+                }
+            }
+            pump()
+
+            val pasteBtn = collectNodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == "import_paste_button" }
+            pasteBtn.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
+            pump()
+            assertEquals(1, draft.importedImages.value.size)
+
+            val editor = collectNodes().first { it.config.getOrNull(SemanticsActions.SetText) != null }
+            val updated = draft.rawText.value + "\n答案：A"
+            editor.config.getOrNull(SemanticsActions.SetText)?.action?.invoke(AnnotatedString(updated))
+            pump()
+
+            assertEquals("Editing raw text must not clear pasted draft images", 1, draft.importedImages.value.size)
+            assertTrue(draft.rawText.value.contains("[[SHIROHA_IMAGE:img_0001]]"))
+            assertTrue(draft.rawText.value.contains("答案：A"))
         } finally {
             composeView.disposeComposition()
             recomposer.cancel()

@@ -6,6 +6,7 @@ import com.yiqiu.shirohaquiz.importer.model.MultiBlankSupport
 import com.yiqiu.shirohaquiz.importer.model.Question
 import com.yiqiu.shirohaquiz.importer.model.QuestionType
 import com.yiqiu.shirohaquiz.importer.model.WarningLevel
+import com.yiqiu.shirohaquiz.ui.text.ImportImageReviewSupport
 
 object ImportValidator {
     fun validate(questions: List<Question>): List<ImportWarning> {
@@ -80,9 +81,31 @@ object ImportValidator {
                     if (question.answer.isEmpty()) warnings += ImportWarning(WarningLevel.WARNING, question.number, "主观题未识别到参考答案")
                 }
             }
+
+            ImportImageReviewSupport.missingImageMarkerIds(question).forEach { missingId ->
+                warnings += ImportWarning(
+                    WarningLevel.WARNING,
+                    question.number,
+                    "图片标记 [[SHIROHA_IMAGE:$missingId]] 缺少对应图片，请在沉浸核对中补图或清理标记"
+                )
+            }
+            if (question.images.size > 6) {
+                warnings += ImportWarning(
+                    WarningLevel.WARNING,
+                    question.number,
+                    "本题绑定了 ${question.images.size} 张图片，疑似相邻题目未拆开，请重点核对"
+                )
+            }
         }
 
         return warnings
+    }
+
+    fun hasImageIssue(question: Question): Boolean {
+        if (ImportImageReviewSupport.missingImageMarkerIds(question).isNotEmpty()) return true
+        if (question.question.contains("【图片缺失") || question.analysis.contains("【图片缺失")) return true
+        if (question.options.any { it.text.contains("[图片需核对]") }) return true
+        return question.images.size > 6
     }
 
     private fun isImageChoiceQuestion(question: Question): Boolean {

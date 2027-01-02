@@ -5778,54 +5778,89 @@ object QuizRepository {
     )
 
     private fun convertEmbeddedDataImages(question: Question, assetDir: File): Question {
-        val rawQuestion = question.question
-        if (!rawQuestion.contains("data:image/", ignoreCase = true)) return question
+        val hasStemData = question.question.contains("data:image/", ignoreCase = true)
+        val hasAnalysisData = question.analysis.contains("data:image/", ignoreCase = true)
+        if (!hasStemData && !hasAnalysisData) return question
 
         var nextOrder = (question.images.maxOfOrNull { it.order } ?: question.images.size) + 1
         val allocatedIds = question.images.map { it.id }.toMutableList()
         val addedImages = mutableListOf<QuestionImage>()
-        val cleanedQuestion = embeddedDataImageRegex.replace(rawQuestion) { match ->
-            val alt = match.groupValues[1].ifBlank { "题目图片$nextOrder" }
-            val mimeSuffix = match.groupValues[3].lowercase(Locale.ROOT)
-            val base64Text = match.groupValues[4].replace(Regex("""\s+"""), "")
-            val bytes = runCatching { Base64.decode(base64Text, Base64.DEFAULT) }.getOrNull()
-            if (bytes == null || bytes.isEmpty()) {
-                "【$alt】"
-            } else {
-                val ext = imageExtensionForMimeSuffix(mimeSuffix)
-                val safeQuestionId = question.id.ifBlank { "question" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
-                val fileName = "web_${safeQuestionId}_${nextOrder}_${System.currentTimeMillis()}"
-                    .replace(Regex("[^A-Za-z0-9_.-]"), "_")
-                    .take(96)
-                val markerId = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.nextImageId(allocatedIds, "")
-                allocatedIds.add(markerId)
-                val outFile = File(assetDir, "$fileName.$ext")
-                val saved = runCatching { outFile.writeBytes(bytes) }.isSuccess
-                if (saved) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                    addedImages.add(
-                        QuestionImage(
-                            id = markerId,
-                            localPath = outFile.absolutePath,
-                            sourceName = "$alt.$ext",
-                            order = nextOrder,
-                            width = bounds.outWidth.takeIf { it > 0 },
-                            height = bounds.outHeight.takeIf { it > 0 },
-                            sizeBytes = outFile.length()
-                        )
-                    )
-                    nextOrder++
-                    "\n${com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.formatMarker(markerId)}\n"
-                } else {
-                    "【$alt】"
+        val hashToImage = HashMap<String, QuestionImage>()
+        question.images.forEach { existing ->
+            val file = File(existing.localPath)
+            if (file.isFile) {
+                runCatching {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                        .joinToString("") { "%02x".format(it) }
+                    hashToImage.putIfAbsent(digest, existing)
                 }
             }
-        }.replace(Regex("""\n{3,}"""), "\n\n").trim()
+        }
+        val markerContext = StringBuilder(question.question).append('\n').append(question.analysis)
 
-        if (addedImages.isEmpty()) return question
+        fun replaceEmbeddedIn(rawText: String): String {
+            if (!rawText.contains("data:image/", ignoreCase = true)) return rawText
+            return embeddedDataImageRegex.replace(rawText) { match ->
+                val alt = match.groupValues[1].ifBlank { "题目图片$nextOrder" }
+                val mimeSuffix = match.groupValues[3].lowercase(Locale.ROOT)
+                val base64Text = match.groupValues[4].replace(Regex("""\s+"""), "")
+                val bytes = runCatching { Base64.decode(base64Text, Base64.DEFAULT) }.getOrNull()
+                if (bytes == null || bytes.isEmpty()) {
+                    "【$alt】"
+                } else {
+                    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+                        .joinToString("") { "%02x".format(it) }
+                    val existing = hashToImage[digest]
+                    if (existing != null && existing.id.isNotBlank()) {
+                        val reusedMarker = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.formatMarker(existing.id)
+                        "\n$reusedMarker\n"
+                    } else {
+                        val ext = imageExtensionForMimeSuffix(mimeSuffix)
+                        val safeQuestionId = question.id.ifBlank { "question" }.replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                        val fileName = "web_${safeQuestionId}_${nextOrder}_${System.currentTimeMillis()}"
+                            .replace(Regex("[^A-Za-z0-9_.-]"), "_")
+                            .take(96)
+                        val markerId = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.nextImageId(
+                            allocatedIds,
+                            markerContext.toString()
+                        )
+                        allocatedIds.add(markerId)
+                        val marker = com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol.formatMarker(markerId)
+                        markerContext.append('\n').append(marker)
+                        val outFile = File(assetDir, "$fileName.$ext")
+                        val saved = runCatching { outFile.writeBytes(bytes) }.isSuccess
+                        if (saved) {
+                            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                            val savedImage = QuestionImage(
+                                id = markerId,
+                                localPath = outFile.absolutePath,
+                                sourceName = "$alt.$ext",
+                                order = nextOrder,
+                                width = bounds.outWidth.takeIf { it > 0 },
+                                height = bounds.outHeight.takeIf { it > 0 },
+                                sizeBytes = outFile.length()
+                            )
+                            addedImages.add(savedImage)
+                            hashToImage[digest] = savedImage
+                            nextOrder++
+                            "\n$marker\n"
+                        } else {
+                            "【$alt】"
+                        }
+                    }
+                }
+            }.replace(Regex("""\n{3,}"""), "\n\n").trim()
+        }
+
+        val cleanedQuestion = replaceEmbeddedIn(question.question)
+        val cleanedAnalysis = replaceEmbeddedIn(question.analysis)
+        if (addedImages.isEmpty() && cleanedQuestion == question.question && cleanedAnalysis == question.analysis) {
+            return question
+        }
         return question.copy(
             question = cleanedQuestion,
+            analysis = cleanedAnalysis,
             images = question.images + addedImages
         )
     }

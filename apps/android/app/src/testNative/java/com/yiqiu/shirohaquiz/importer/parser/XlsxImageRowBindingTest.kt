@@ -120,7 +120,7 @@ class XlsxImageRowBindingTest {
         val bound = QuestionImageBinder.attach(ImportResult(questions, "standard", emptyList(), ImportDiagnostics()), listOf(image))
         assertEquals(listOf("xlsx-image"), bound.questions[0].images.map { it.id })
         assertTrue(bound.questions[1].images.isEmpty())
-        assertFalse(bound.questions[0].question.contains(marker))
+        assertTrue(bound.questions[0].question.contains(marker))
     }
 
     @Test

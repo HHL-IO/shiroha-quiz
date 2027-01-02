@@ -14,7 +14,7 @@ class DocumentImageBindingTest {
         val parsed = result(listOf(Question(type = QuestionType.SINGLE, question = "看图作答。\n$marker", answer = listOf("A"))))
         val bound = QuestionImageBinder.attach(parsed, listOf(image))
         assertEquals(listOf("image1"), bound.questions.single().images.map { it.id })
-        assertFalse(bound.questions.single().question.contains("SHIROHA_IMAGE"))
+        assertTrue(bound.questions.single().question.contains(marker))
         assertEquals(listOf("A"), bound.questions.single().answer)
     }
 

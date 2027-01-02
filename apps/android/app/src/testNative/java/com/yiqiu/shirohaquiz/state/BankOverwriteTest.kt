@@ -201,4 +201,34 @@ class BankOverwriteTest {
         assertEquals("保持不变的题目", QuizRepository.banks.single().questions.single().question)
         assertFalse(QuizRepository.hasBankOverwriteSnapshot)
     }
+
+    @Test
+    fun align_ignoresImageMarkersAndPreservesRenumberedImageQuestionMatch() {
+        val old = listOf(
+            q("old-1", "1", "如图 [[SHIROHA_IMAGE:img_0001]] 所示", "A", listOf("三角形", "矩形")),
+            q("old-2", "2", "如图 [[SHIROHA_IMAGE:img_0002]] 所示", "B", listOf("串联电路", "并联电路"))
+        )
+        // New import has renumbered markers and swapped order; must align by stripped stem + options, not marker text
+        val new = listOf(
+            q("new-a", "1", "如图 [[SHIROHA_IMAGE:img_0099]] 所示", "B", listOf("串联电路", "并联电路")),
+            q("new-b", "2", "如图 [[SHIROHA_IMAGE:img_0008]] 所示", "A", listOf("三角形", "矩形")),
+            q("new-c", "3", "如图 [[SHIROHA_IMAGE:img_0001]] 所示", "A", listOf("二叉树", "有向图"))
+        )
+        val aligned = BankOverwriteMatcher.align(old, new)
+        assertEquals("Renumbered circuit question should align to old-2", 1, aligned[0])
+        assertEquals("Renumbered geometry question should align to old-1", 0, aligned[1])
+        assertNull("New graph question sharing marker text img_0001 must NOT cross-match", aligned[2])
+
+        QuizRepository.banks.add(QuizBank("bank-img", "图文库", old))
+        QuizRepository.wrongBook.add(
+            WrongQuestionEntry("bank-img", "图文库", old[0], listOf("B"), "练习", 10L, wrongCount = 2)
+        )
+        val summary = QuizRepository.overwriteBankWithImportedQuestions(
+            context, "bank-img", new, emptyList(), keepUnmatchedEntries = true
+        )
+        assertEquals(2, summary!!.alignedCount)
+        assertEquals(1, summary.addedCount)
+        assertEquals("old-1", QuizRepository.wrongBook.single().question.id)
+        assertTrue(QuizRepository.wrongBook.single().question.question.contains("img_0008"))
+    }
 }

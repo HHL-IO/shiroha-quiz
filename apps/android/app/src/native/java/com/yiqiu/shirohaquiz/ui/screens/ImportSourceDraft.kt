@@ -13,12 +13,13 @@ internal class ImportSourceDraft {
     val selectedAnswerFileName = mutableStateOf("未选择答案文件")
     val useDualImport = mutableStateOf(false)
     val importedImages = mutableStateOf<List<QuestionImportAssetExtractor.ExtractedImportImage>>(emptyList())
+    val answerImportedImages = mutableStateOf<List<QuestionImportAssetExtractor.ExtractedImportImage>>(emptyList())
     val importedImageAssignments = mutableStateOf<Map<String, Int>>(emptyMap())
     val ocrImportActive = mutableStateOf(false)
 
     init {
         QuestionImageAssetManager.registerDraftPathProvider(this) {
-            importedImages.value.mapNotNull { entry ->
+            (importedImages.value + answerImportedImages.value).mapNotNull { entry ->
                 entry.image.localPath.takeIf { it.isNotBlank() }
             }.toSet()
         }
@@ -35,6 +36,7 @@ internal class ImportSourceDraft {
             DocumentImportTarget.ANSWERS -> {
                 answerText.value = draft.text
                 selectedAnswerFileName.value = draft.sourceFileName
+                answerImportedImages.value = draft.images
                 useDualImport.value = true
             }
         }
@@ -48,6 +50,7 @@ internal class ImportSourceDraft {
         selectedAnswerFileName.value = "未选择答案文件"
         useDualImport.value = false
         importedImages.value = emptyList()
+        answerImportedImages.value = emptyList()
         importedImageAssignments.value = emptyMap()
         ocrImportActive.value = false
     }

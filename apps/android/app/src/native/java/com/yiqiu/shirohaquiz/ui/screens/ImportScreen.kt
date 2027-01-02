@@ -152,6 +152,8 @@ import com.yiqiu.shirohaquiz.ui.components.ClozeAnswerEditor
 import com.yiqiu.shirohaquiz.ui.components.MultiBlankAnswerEditor
 import com.yiqiu.shirohaquiz.ui.components.NoticeCard
 import com.yiqiu.shirohaquiz.ui.components.QuestionImagesBlock
+import com.yiqiu.shirohaquiz.ui.components.QuestionRichContent
+import com.yiqiu.shirohaquiz.ui.text.ImportImageReviewSupport
 import com.yiqiu.shirohaquiz.ui.components.ShirohaDangerConfirmDialog
 import com.yiqiu.shirohaquiz.ui.components.ShirohaHeader
 import com.yiqiu.shirohaquiz.ui.components.StatusChip
@@ -190,6 +192,7 @@ internal fun ImportScreen(
     var rawText by sourceDraft.rawText
     var answerText by sourceDraft.answerText
     var importedImages by sourceDraft.importedImages
+    var answerImportedImages by sourceDraft.answerImportedImages
     var importedImageAssignments by sourceDraft.importedImageAssignments
     var ocrImportActive by sourceDraft.ocrImportActive
     var selectedFileName by sourceDraft.selectedFileName
@@ -198,6 +201,9 @@ internal fun ImportScreen(
     var pastePendingImages by remember { mutableStateOf<List<QuestionImageProtocol.PendingImage>>(emptyList()) }
     var pasteSessionDir by remember { mutableStateOf<File?>(null) }
     var activePendingFillId by remember { mutableStateOf<String?>(null) }
+    var ignoredUnboundImagePaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var reviewPickIntoAnalysis by remember { mutableStateOf(false) }
+    var reviewPickQuestionIndex by remember { mutableStateOf<Int?>(null) }
     var remoteFetchEnabled by rememberSaveable { mutableStateOf(false) }
     var pasteStorageStats by remember { mutableStateOf(QuestionImageAssetManager.measureStorage(context)) }
     var importResult by remember { mutableStateOf<ImportResult?>(null) }
@@ -307,11 +313,13 @@ internal fun ImportScreen(
         aiStopRequested = false
         if (clearImages) {
             importedImages = emptyList()
+            answerImportedImages = emptyList()
             importedImageAssignments = emptyMap()
             ocrImportActive = false
             pasteDraftImages = emptyList()
             pastePendingImages = emptyList()
             pasteSessionDir = null
+            ignoredUnboundImagePaths = emptySet()
         }
     }
 
@@ -373,13 +381,73 @@ internal fun ImportScreen(
     fun readClipboardImage(): Pair<ByteArray, String>? {
         val clip = systemClipboard() ?: return null
         for (i in 0 until clip.itemCount) {
-            val uri = clip.getItemAt(i).uri ?: continue
-            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
-            if (!mime.startsWith("image/")) continue
-            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes != null && bytes.isNotEmpty()) return bytes to "paste_image_${i + 1}.png"
+            val item = clip.getItemAt(i)
+            val uri = item.uri
+            if (uri != null) {
+                val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+                if (mime.startsWith("image/")) {
+                    val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                    if (bytes != null && bytes.isNotEmpty()) return bytes to "paste_image_${i + 1}.png"
+                }
+            }
+            val text = item.text?.toString()?.trim().orEmpty()
+            if (text.startsWith("data:image/", ignoreCase = true)) {
+                val bytes = QuestionImageAssetManager.decodeDataUri(text)
+                if (bytes != null) return bytes to "paste_data_uri_${i + 1}.png"
+            }
         }
         return null
+    }
+
+    fun fetchPendingRemoteImages(targets: List<QuestionImageProtocol.PendingImage>) {
+        if (isImportBusy || targets.isEmpty()) return
+        val sessionDir = ensurePasteSessionDir()
+        val existingSnapshot = importedImages
+        isImportBusy = true
+        busyText = "正在抓取外链图片（0/${targets.size}）……"
+        importScope.launch {
+            val newlyIngested = mutableListOf<QuestionImportAssetExtractor.ExtractedImportImage>()
+            val fetchedIds = mutableSetOf<String>()
+            val workingExisting = existingSnapshot.toMutableList()
+            withContext(Dispatchers.IO) {
+                targets.forEachIndexed { idx, pending ->
+                    val bytes = QuestionImageAssetManager.fetchRemoteImage(pending.src)
+                    if (bytes != null) {
+                        val ingested = QuestionImageAssetManager.ingest(
+                            context, bytes, "${pending.alt}.png", pending.id, workingExisting, sessionDir
+                        )
+                        if (ingested != null) {
+                            workingExisting.add(ingested.entry)
+                            newlyIngested.add(ingested.entry)
+                            fetchedIds.add(pending.id.lowercase(Locale.ROOT))
+                        }
+                    }
+                    withContext(Dispatchers.Main) {
+                        busyText = "正在抓取外链图片（${idx + 1}/${targets.size}）……"
+                    }
+                }
+            }
+            if (newlyIngested.isNotEmpty()) {
+                val existingIds = importedImages.mapNotNull { QuestionImageMarker.markerId(it.marker)?.lowercase(Locale.ROOT) }.toSet()
+                val deduped = newlyIngested.filter {
+                    val id = QuestionImageMarker.markerId(it.marker)?.lowercase(Locale.ROOT)
+                    id == null || id !in existingIds
+                }
+                importedImages = importedImages + deduped
+                pasteDraftImages = pasteDraftImages + deduped
+                pastePendingImages = pastePendingImages.filterNot { it.id.lowercase(Locale.ROOT) in fetchedIds }
+                pasteStorageStats = withContext(Dispatchers.IO) { QuestionImageAssetManager.measureStorage(context) }
+            }
+            val remaining = pastePendingImages.size
+            statusText = when {
+                newlyIngested.isEmpty() -> "未能抓取到有效外链图片（可能需登录鉴权、防盗链或网络受限），请点选待补图手动补全。"
+                remaining > 0 -> "已抓取 ${newlyIngested.size} 张外链图，仍有 $remaining 张待补图。"
+                else -> "已全部抓取 ${newlyIngested.size} 张外链图，点击「开始解析」自动绑定。"
+            }
+            isStatusWarn = remaining > 0 || newlyIngested.isEmpty()
+            busyText = ""
+            isImportBusy = false
+        }
     }
 
     fun handlePaste() {
@@ -406,24 +474,26 @@ internal fun ImportScreen(
         if (!html.isNullOrBlank() && QuestionImageProtocol.hasRichHtmlStructure(html)) {
             val converted = QuestionImageProtocol.convertRichHtmlToStructuredText(
                 html,
-                existingIds = importedImages.mapNotNull { QuestionImageMarker.markerId(it.marker) },
+                existingIds = (importedImages.mapNotNull { QuestionImageMarker.markerId(it.marker) } + pastePendingImages.map { it.id }).distinct(),
                 existingText = rawText
             )
-            val newPending = mutableListOf<QuestionImageProtocol.PendingImage>()
             converted.inlineImages.forEach { inline ->
                 val bytes = QuestionImageAssetManager.decodeDataUri(inline.src)
                 if (bytes != null) ingestImageBytes(bytes, "${inline.alt}.png", inline.id)
             }
-            converted.pendingImages.forEach { pending ->
-                val bytes = if (remoteFetchEnabled) QuestionImageAssetManager.fetchRemoteImage(pending.src) else null
-                if (bytes != null) ingestImageBytes(bytes, "${pending.alt}.png", pending.id)
-                else newPending += pending
-            }
             appendToRawText(converted.text)
-            pastePendingImages = pastePendingImages + newPending
+            if (converted.pendingImages.isNotEmpty()) {
+                pastePendingImages = pastePendingImages + converted.pendingImages
+            }
             statusText = "已转换网页富文本：${converted.tableCount} 个表格、${converted.inputCount} 个空位、${converted.imageCount} 张图" +
-                if (newPending.isNotEmpty()) "，其中 ${newPending.size} 张外链待补图（点选补全或开启自动抓取）。" else "。"
-            isStatusWarn = newPending.isNotEmpty()
+                if (converted.pendingImages.isNotEmpty()) {
+                    if (remoteFetchEnabled) "，正在后台抓取 ${converted.pendingImages.size} 张外链图……"
+                    else "，其中 ${converted.pendingImages.size} 张外链待补图（点选补全或开启自动抓取）。"
+                } else "。"
+            isStatusWarn = converted.pendingImages.isNotEmpty()
+            if (remoteFetchEnabled && converted.pendingImages.isNotEmpty()) {
+                fetchPendingRemoteImages(converted.pendingImages)
+            }
             return
         }
         statusText = "剪贴板中没有可识别的图片或富文本 HTML。可先在 PTA / 超星 / 智慧树页面复制题目，或截图后粘贴。"
@@ -441,36 +511,95 @@ internal fun ImportScreen(
         isStatusWarn = false
     }
 
+    fun removeSingleDraftImage(id: String) {
+        importedImages = importedImages.filterNot {
+            (QuestionImageMarker.markerId(it.marker) ?: it.image.id).equals(id, ignoreCase = true)
+        }
+        answerImportedImages = answerImportedImages.filterNot {
+            (QuestionImageMarker.markerId(it.marker) ?: it.image.id).equals(id, ignoreCase = true)
+        }
+        pasteDraftImages = pasteDraftImages.filterNot {
+            (QuestionImageMarker.markerId(it.marker) ?: it.image.id).equals(id, ignoreCase = true)
+        }
+        rawText = QuestionImageProtocol.removeMarkerById(rawText, id)
+        answerText = QuestionImageProtocol.removeMarkerById(answerText, id)
+        statusText = "已移除草稿图片 $id。"
+        isStatusWarn = false
+    }
+
     val pasteImagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents()
     ) { uris ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        var added = 0
+        if (uris.isEmpty() || isImportBusy) return@rememberLauncherForActivityResult
         val requestedPendingId = activePendingFillId
         activePendingFillId = null
-        uris.forEach { uri ->
-            val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            if (bytes == null || bytes.isEmpty()) return@forEach
-            val name = uri.lastPathSegment?.takeIf { it.contains('.') } ?: "pasted_image.png"
-            val pendingId = requestedPendingId ?: pastePendingImages.firstOrNull()?.id
-            if (pendingId != null) {
-                fillPendingImage(pendingId, bytes, name)
-            } else {
-                val marker = ingestImageBytes(bytes, name)
-                if (marker != null) {
-                    appendToRawText(marker)
-                    added++
+        val sessionDir = ensurePasteSessionDir()
+        val existingSnapshot = importedImages
+        val pendingSnapshot = pastePendingImages
+        val rawTextSnapshot = rawText
+        isImportBusy = true
+        busyText = "正在读取并处理所选图片……"
+        importScope.launch {
+            val addedEntries = mutableListOf<QuestionImportAssetExtractor.ExtractedImportImage>()
+            val addedMarkers = mutableListOf<String>()
+            val filledPendingIds = mutableListOf<String>()
+            var remainingPending = pendingSnapshot
+            val workingExisting = existingSnapshot.toMutableList()
+            withContext(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                    if (bytes == null || bytes.isEmpty()) return@forEach
+                    val name = uri.lastPathSegment?.takeIf { it.contains('.') } ?: "pasted_image.png"
+                    val pendingId = requestedPendingId?.takeIf { id -> remainingPending.any { it.id.equals(id, ignoreCase = true) } }
+                        ?: remainingPending.firstOrNull()?.id
+                    val id = pendingId ?: QuestionImageAssetManager.nextId(workingExisting, rawTextSnapshot + "\n" + addedMarkers.joinToString("\n"))
+                    val ingested = QuestionImageAssetManager.ingest(context, bytes, name, id, workingExisting, sessionDir) ?: return@forEach
+                    workingExisting.add(ingested.entry)
+                    addedEntries.add(ingested.entry)
+                    if (pendingId != null) {
+                        filledPendingIds.add(pendingId)
+                        remainingPending = remainingPending.filterNot { it.id.equals(pendingId, ignoreCase = true) }
+                    } else {
+                        addedMarkers.add(QuestionImageProtocol.formatMarker(id))
+                    }
                 }
             }
-        }
-        if (added > 0) {
-            statusText = "已插入 $added 张图片锚点，点击「开始解析」自动绑定。"
-            isStatusWarn = false
+            if (addedEntries.isNotEmpty()) {
+                importedImages = importedImages + addedEntries
+                pasteDraftImages = pasteDraftImages + addedEntries
+                if (filledPendingIds.isNotEmpty()) {
+                    val filledSet = filledPendingIds.map { it.lowercase(Locale.ROOT) }.toSet()
+                    pastePendingImages = pastePendingImages.filterNot { it.id.lowercase(Locale.ROOT) in filledSet }
+                }
+                if (addedMarkers.isNotEmpty()) {
+                    appendToRawText(addedMarkers.joinToString("\n"))
+                }
+                pasteStorageStats = withContext(Dispatchers.IO) { QuestionImageAssetManager.measureStorage(context) }
+                statusText = when {
+                    filledPendingIds.isNotEmpty() && addedMarkers.isNotEmpty() ->
+                        "已补全 ${filledPendingIds.size} 张待补图并插入 ${addedMarkers.size} 张图片锚点。"
+                    filledPendingIds.isNotEmpty() ->
+                        "已补全 ${filledPendingIds.joinToString("、")} 的待补图，解析时自动按原位标记绑定。"
+                    else ->
+                        "已插入 ${addedMarkers.size} 张图片锚点，点击「开始解析」自动绑定。"
+                }
+                isStatusWarn = pastePendingImages.isNotEmpty()
+            } else {
+                statusText = "未能读取所选图片，请确认文件格式有效。"
+                isStatusWarn = true
+            }
+            busyText = ""
+            isImportBusy = false
         }
     }
 
     fun applyParsedResult(result: ImportResult) {
-        val assigned = DocumentImageBinding.applyAssignments(result, importedImages, importedImageAssignments)
+        val allImages = if (useDualImport) importedImages + answerImportedImages else importedImages
+        val assigned = if (ocrImportActive || importedImageAssignments.isNotEmpty()) {
+            DocumentImageBinding.applyAssignments(result, allImages, importedImageAssignments)
+        } else {
+            result
+        }
         val resultWithExtraWarnings = assigned.copy(
             warnings = refreshImportWarningsForQuestions(assigned.warnings, assigned.questions)
         )
@@ -501,6 +630,103 @@ internal fun ImportScreen(
             questions = nextQuestions,
             warnings = refreshImportWarningsForQuestions(baseWarnings, nextQuestions)
         )
+    }
+
+    val reviewImagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetMultipleContents()
+    ) { uris ->
+        val targetIndex = reviewPickQuestionIndex
+        val intoAnalysis = reviewPickIntoAnalysis
+        reviewPickQuestionIndex = null
+        if (uris.isEmpty() || targetIndex == null || targetIndex !in editableQuestions.indices || isImportBusy) {
+            return@rememberLauncherForActivityResult
+        }
+        val sessionDir = ensurePasteSessionDir()
+        val existingSnapshot = importedImages
+        val baseQuestion = editableQuestions[targetIndex]
+        isImportBusy = true
+        busyText = "正在读取并插入图片到本题……"
+        importScope.launch {
+            val workingExisting = existingSnapshot.toMutableList()
+            val addedEntries = mutableListOf<QuestionImportAssetExtractor.ExtractedImportImage>()
+            var updatedQuestion = baseQuestion
+            withContext(Dispatchers.IO) {
+                uris.forEach { uri ->
+                    val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+                    if (bytes == null || bytes.isEmpty()) return@forEach
+                    val name = uri.lastPathSegment?.takeIf { it.contains('.') } ?: "review_image.png"
+                    val id = QuestionImageAssetManager.nextId(
+                        workingExisting,
+                        updatedQuestion.question + "\n" + updatedQuestion.analysis
+                    )
+                    val ingested = QuestionImageAssetManager.ingest(context, bytes, name, id, workingExisting, sessionDir)
+                        ?: return@forEach
+                    workingExisting.add(ingested.entry)
+                    addedEntries.add(ingested.entry)
+                    updatedQuestion = ImportImageReviewSupport.attachImageToQuestion(
+                        updatedQuestion,
+                        ingested.entry.image,
+                        intoAnalysis = intoAnalysis
+                    )
+                }
+            }
+            if (addedEntries.isNotEmpty() && targetIndex in editableQuestions.indices) {
+                importedImages = importedImages + addedEntries
+                pasteDraftImages = pasteDraftImages + addedEntries
+                syncEditableQuestions(
+                    editableQuestions.mapIndexed { idx, item ->
+                        if (idx == targetIndex) updatedQuestion else item.withSharedFieldsFrom(updatedQuestion)
+                    }
+                )
+                pasteStorageStats = withContext(Dispatchers.IO) { QuestionImageAssetManager.measureStorage(context) }
+                statusText = "已插入 ${addedEntries.size} 张图片到本题${if (intoAnalysis) "解析" else "题干"}。"
+                isStatusWarn = false
+            } else {
+                statusText = "未能读取所选图片，请确认文件格式有效。"
+                isStatusWarn = true
+            }
+            busyText = ""
+            isImportBusy = false
+        }
+    }
+
+    fun pasteClipboardIntoReviewQuestion(index: Int, intoStem: Boolean): EditorPasteResult {
+        val target = editableQuestions.getOrNull(index)
+            ?: return EditorPasteResult("", emptyList(), "未找到当前题目。", warning = true)
+        val result = EditorImagePasteSupport.pasteClipboard(
+            context = context,
+            targetDir = ensurePasteSessionDir(),
+            currentText = if (intoStem) target.question else target.analysis,
+            otherText = if (intoStem) target.analysis else target.question,
+            existingImages = target.images
+        )
+        if (result.addedImages.isNotEmpty() || result.updatedText != (if (intoStem) target.question else target.analysis)) {
+            val mergedImages = (target.images + result.addedImages)
+                .distinctBy { it.localPath }
+                .mapIndexed { i, img -> img.copy(order = i + 1) }
+            val updated = if (intoStem) {
+                target.copy(question = result.updatedText, images = mergedImages)
+            } else {
+                target.copy(analysis = result.updatedText, images = mergedImages)
+            }
+            if (result.addedImages.isNotEmpty()) {
+                val addedEntries = result.addedImages.map { img ->
+                    QuestionImportAssetExtractor.ExtractedImportImage(
+                        QuestionImageProtocol.formatMarker(img.id),
+                        img
+                    )
+                }
+                importedImages = importedImages + addedEntries
+                pasteDraftImages = pasteDraftImages + addedEntries
+                pasteStorageStats = QuestionImageAssetManager.measureStorage(context)
+            }
+            syncEditableQuestions(
+                editableQuestions.mapIndexed { i, item ->
+                    if (i == index) updated else item.withSharedFieldsFrom(updated)
+                }
+            )
+        }
+        return result
     }
 
     fun changeBankSelection(next: BankImportSelection) {
@@ -810,8 +1036,8 @@ internal fun ImportScreen(
             placeholder = "把标准题库文本粘贴到这里，或通过文件导入后在这里调整。",
             onValueChange = {
                 rawText = it
-                if (importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
-                    clearParsedResult(clearImages = true)
+                if (importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
+                    clearParsedResult(clearImages = false)
                 }
             },
             onBack = { rawFullEditorMode = false }
@@ -905,27 +1131,35 @@ internal fun ImportScreen(
         importScope.launch {
             val result = runCatching {
                 withContext(Dispatchers.IO) {
-                    readImportedText(context, uri, selectedAnswerFileName)
+                    readImportedContent(context, uri, selectedAnswerFileName, markerPrefix = "ans_img")
                 }
             }
             isImportBusy = false
             when (val decodeResult = result.getOrElse {
-                TextImportDecoder.DecodeResult.Failure("答案文件无法读取，可能已损坏或没有访问权限。")
+                QuestionImportAssetExtractor.DecodeResult.Failure("答案文件无法读取，可能已损坏或没有访问权限。")
             }) {
-                is TextImportDecoder.DecodeResult.Success -> {
-                    val text = decodeResult.text
-                    if (text.isBlank()) {
+                is QuestionImportAssetExtractor.DecodeResult.Success -> {
+                    val content = decodeResult.content
+                    if (content.text.isBlank()) {
                         statusText = "已读取答案文件，但没有发现可用文本内容。请确认文件不是空白、扫描图片或旧版 xls。"
                         isStatusWarn = true
                     } else {
-                        answerText = text
-                        answerTextEditorExpanded = text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
+                        answerText = content.text
+                        answerImportedImages = content.images
+                        answerTextEditorExpanded = content.text.length <= LARGE_TEXT_PREVIEW_THRESHOLD
                         clearParsedResult()
-                        statusText = "已读取答案文件：$selectedAnswerFileName。"
-                        isStatusWarn = false
+                        statusText = if (content.images.isNotEmpty()) {
+                            "已读取答案文件：$selectedAnswerFileName，含 ${content.images.size} 张解析图片。"
+                        } else {
+                            "已读取答案文件：$selectedAnswerFileName。"
+                        }
+                        if (content.warnings.isNotEmpty()) {
+                            statusText += " ${content.warnings.take(3).joinToString("；")}"
+                        }
+                        isStatusWarn = content.warnings.isNotEmpty()
                     }
                 }
-                is TextImportDecoder.DecodeResult.Failure -> {
+                is QuestionImportAssetExtractor.DecodeResult.Failure -> {
                     statusText = decodeResult.userMessage
                     isStatusWarn = true
                 }
@@ -962,6 +1196,7 @@ internal fun ImportScreen(
         val rawSnapshot = rawText
         val answerSnapshot = answerText
         val imagesSnapshot = importedImages
+        val answerImagesSnapshot = if (useDualImport) answerImportedImages else emptyList()
         val dualSnapshot = useDualImport
         isImportBusy = true
         busyText = if (dualSnapshot) "正在合并题目和答案……" else "正在解析题库文本……"
@@ -997,8 +1232,9 @@ internal fun ImportScreen(
                     } else {
                         QuizImportParser.parseStandardText(rawSnapshot)
                     }
-                    val finalResult = if (jsonBank == null && imagesSnapshot.isNotEmpty()) {
-                        QuestionImageBinder.attach(parsedResult, imagesSnapshot)
+                    val allImages = imagesSnapshot + answerImagesSnapshot
+                    val finalResult = if (jsonBank == null && allImages.isNotEmpty()) {
+                        QuestionImageBinder.attach(parsedResult, allImages)
                     } else {
                         parsedResult
                     }
@@ -1101,6 +1337,12 @@ internal fun ImportScreen(
                 }
             },
             onDeleteQuestion = { deleteReviewQuestionAt(safeEditingIndex) },
+            onPasteIntoField = { intoStem -> pasteClipboardIntoReviewQuestion(safeEditingIndex, intoStem) },
+            onPickImagesIntoField = { intoStem ->
+                reviewPickQuestionIndex = safeEditingIndex
+                reviewPickIntoAnalysis = !intoStem
+                reviewImagePicker.launch("image/*")
+            },
             onBack = {
                 reviewEditingIndex = null
                 if (reviewEditFromFilterList) {
@@ -1119,6 +1361,14 @@ internal fun ImportScreen(
         }
         val warnings = importResult?.warnings.orEmpty()
         val reviewFilter = reviewFilterFromName(reviewFilterName)
+        val allSessionImages = importedImages + if (useDualImport) answerImportedImages else emptyList()
+        val unboundImages = remember(allSessionImages, editableQuestions, ignoredUnboundImagePaths) {
+            ImportImageReviewSupport.computeUnboundImages(
+                allDraftImages = allSessionImages,
+                questions = editableQuestions,
+                ignoredPaths = ignoredUnboundImagePaths
+            )
+        }
         NativeQuestionReviewScreen(
             questions = editableQuestions,
             warnings = warnings,
@@ -1129,6 +1379,27 @@ internal fun ImportScreen(
             filter = reviewFilter,
             currentIndex = reviewIndex.coerceIn(0, (editableQuestions.size - 1).coerceAtLeast(0)),
             focusFilterListTick = reviewFilterListFocusTick,
+            unboundImages = unboundImages,
+            onBindUnboundImage = { targetIndex, entry, intoAnalysis ->
+                val target = editableQuestions.getOrNull(targetIndex) ?: return@NativeQuestionReviewScreen
+                val updated = ImportImageReviewSupport.attachImageToQuestion(target, entry.image, intoAnalysis)
+                syncEditableQuestions(
+                    editableQuestions.mapIndexed { idx, item ->
+                        if (idx == targetIndex) updated else item.withSharedFieldsFrom(updated)
+                    }
+                )
+            },
+            onIgnoreUnboundImage = { localPath ->
+                ignoredUnboundImagePaths = ignoredUnboundImagePaths + localPath
+            },
+            onPasteIntoField = { targetIndex, intoStem ->
+                pasteClipboardIntoReviewQuestion(targetIndex, intoStem)
+            },
+            onPickImagesIntoField = { targetIndex, intoStem ->
+                reviewPickQuestionIndex = targetIndex
+                reviewPickIntoAnalysis = !intoStem
+                reviewImagePicker.launch("image/*")
+            },
             onFilterChange = { filter ->
                 reviewFilterName = filter.name
                 firstMatchingQuestionIndex(
@@ -1278,7 +1549,7 @@ internal fun ImportScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "支持 docx / txt / json / xlsx / csv",
+                            text = "支持 docx / txt / json / xlsx / csv / zip(md)",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1372,7 +1643,7 @@ internal fun ImportScreen(
 
             Spacer(Modifier.height(12.dp))
             ImportImagePasteCard(
-                draftCount = pasteDraftImages.size,
+                draftCount = importedImages.size + if (useDualImport) answerImportedImages.size else 0,
                 pendingImages = pastePendingImages,
                 storageStats = pasteStorageStats,
                 remoteFetchEnabled = remoteFetchEnabled,
@@ -1402,6 +1673,15 @@ internal fun ImportScreen(
                 onCleanupOrphans = {
                     QuizRepository.cleanupOrphanImages(context, minAgeMs = 60_000L)
                 },
+                onRetryFetchPending = {
+                    if (!isImportBusy && pastePendingImages.isNotEmpty()) {
+                        fetchPendingRemoteImages(pastePendingImages)
+                    }
+                },
+                draftImages = importedImages + if (useDualImport) answerImportedImages else emptyList(),
+                rawText = if (useDualImport) rawText + "\n" + answerText else rawText,
+                onInsertMarker = { marker -> appendToRawText(marker) },
+                onRemoveDraftImage = ::removeSingleDraftImage,
                 enabled = !isImportBusy
             )
 
@@ -1506,8 +1786,8 @@ internal fun ImportScreen(
                         onValueChange = {
                             rawText = it
                             rawTextEditorExpanded = it.length <= LARGE_TEXT_PREVIEW_THRESHOLD
-                            if (importResult != null || editableQuestions.isNotEmpty() || reviewMode || importedImages.isNotEmpty()) {
-                                clearParsedResult(clearImages = true)
+                            if (importResult != null || editableQuestions.isNotEmpty() || reviewMode) {
+                                clearParsedResult(clearImages = false)
                             }
                         },
                         modifier = Modifier
@@ -3616,10 +3896,14 @@ private fun NativeImportPreview(
             )
             Spacer(Modifier.height(6.dp))
             SelectionContainer {
-                MathText(
+                QuestionRichContent(
                     text = question.question,
+                    images = question.images,
+                    excludeText = question.analysis,
                     style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxPreviewHeight = 220.dp,
+                    showMeta = false
                 )
             }
             if (hasFormula) {
@@ -3627,10 +3911,6 @@ private fun NativeImportPreview(
                 TextButton(onClick = { clipboard.setText(AnnotatedString(question.question)) }) {
                     Text("复制题干")
                 }
-            }
-            if (question.images.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                QuestionImagesBlock(question.images, maxPreviewHeight = 220.dp, showMeta = true)
             }
             if (question.options.isNotEmpty()) {
                 Spacer(Modifier.height(6.dp))
@@ -3664,10 +3944,14 @@ private fun NativeImportPreview(
             }
             if (question.analysis.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                MathText(
+                QuestionRichContent(
                     text = "解析：${question.analysis}",
+                    images = question.images,
+                    excludeText = question.question,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxPreviewHeight = 200.dp,
+                    showMeta = false
                 )
             }
             Spacer(Modifier.height(18.dp))
@@ -3692,6 +3976,11 @@ private fun NativeQuestionReviewScreen(
     filter: ReviewFilter,
     currentIndex: Int,
     focusFilterListTick: Int,
+    unboundImages: List<QuestionImportAssetExtractor.ExtractedImportImage> = emptyList(),
+    onBindUnboundImage: (Int, QuestionImportAssetExtractor.ExtractedImportImage, Boolean) -> Unit = { _, _, _ -> },
+    onIgnoreUnboundImage: (String) -> Unit = {},
+    onPasteIntoField: (Int, Boolean) -> EditorPasteResult = { _, _ -> EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
+    onPickImagesIntoField: (Int, Boolean) -> Unit = { _, _ -> },
     onFilterChange: (ReviewFilter) -> Unit,
     onIndexChange: (Int) -> Unit,
     onQuestionChange: (Int, Question) -> Unit,
@@ -3896,6 +4185,15 @@ private fun NativeQuestionReviewScreen(
             onApplyAiSuggestion = { suggestion -> onApplyAiSuggestion(safeIndex, suggestion) }
         )
 
+        UnboundImportImagesCard(
+            unboundImages = unboundImages,
+            onBindToStem = { entry -> onBindUnboundImage(safeIndex, entry, false) },
+            onBindToAnalysis = { entry -> onBindUnboundImage(safeIndex, entry, true) },
+            onIgnore = onIgnoreUnboundImage
+        )
+
+        ReviewQuestionWysiwygPreviewCard(question = question)
+
         if (activeFilter != ReviewFilter.ALL && visibleIndices.size > 1) {
             ReviewFilteredJumpList(
                 questions = questions,
@@ -3915,7 +4213,9 @@ private fun NativeQuestionReviewScreen(
         ReviewQuestionEditorContent(
             question = question,
             onQuestionChange = { updatedQuestion -> onQuestionChange(safeIndex, updatedQuestion) },
-            onDeleteQuestion = { onDeleteQuestion(safeIndex) }
+            onDeleteQuestion = { onDeleteQuestion(safeIndex) },
+            onPasteIntoField = { intoStem -> onPasteIntoField(safeIndex, intoStem) },
+            onPickImagesIntoField = { intoStem -> onPickImagesIntoField(safeIndex, intoStem) }
         )
     }
 }
@@ -3935,6 +4235,8 @@ private fun ReviewQuestionEditScreen(
     onQuestionChange: (Question) -> Unit,
     onApplyAiSuggestion: (AiReviewSuggestion) -> Unit,
     onDeleteQuestion: () -> Unit,
+    onPasteIntoField: (Boolean) -> EditorPasteResult = { EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
+    onPickImagesIntoField: (Boolean) -> Unit = {},
     onBack: () -> Unit
 ) {
     Column(
@@ -3987,10 +4289,14 @@ private fun ReviewQuestionEditScreen(
             onApplyAiSuggestion = onApplyAiSuggestion
         )
 
+        ReviewQuestionWysiwygPreviewCard(question = question)
+
         ReviewQuestionEditorContent(
             question = question,
             onQuestionChange = onQuestionChange,
-            onDeleteQuestion = onDeleteQuestion
+            onDeleteQuestion = onDeleteQuestion,
+            onPasteIntoField = onPasteIntoField,
+            onPickImagesIntoField = onPickImagesIntoField
         )
     }
 }
@@ -4076,7 +4382,9 @@ private fun ReviewQuestionAssistBlocks(
 private fun ReviewQuestionEditorContent(
     question: Question,
     onQuestionChange: (Question) -> Unit,
-    onDeleteQuestion: (() -> Unit)? = null
+    onDeleteQuestion: (() -> Unit)? = null,
+    onPasteIntoField: (Boolean) -> EditorPasteResult = { EditorPasteResult("", emptyList(), "当前未启用剪贴板粘贴。", true) },
+    onPickImagesIntoField: (Boolean) -> Unit = {}
 ) {
     var showRemoveImagesConfirm by remember(question.id) { mutableStateOf(false) }
     var showDeleteLastOptionConfirm by remember(question.id) { mutableStateOf(false) }
@@ -4084,12 +4392,12 @@ private fun ReviewQuestionEditorContent(
 
     if (showRemoveImagesConfirm) {
         ShirohaDangerConfirmDialog(
-            title = "确认移除本题图片？",
-            message = "这会从当前核对题目中移除已绑定图片。保存题库时会使用移除图片后的题目。",
+            title = "确认移除本题全部图片？",
+            message = "这会从当前核对题目中移除已绑定图片并清理正文与解析中的图片锚点。保存题库时会使用移除后的题目。",
             confirmText = "确认移除",
             onDismiss = { showRemoveImagesConfirm = false },
             onConfirm = {
-                onQuestionChange(question.copy(images = emptyList()))
+                onQuestionChange(ImportImageReviewSupport.removeAllImagesAndMarkers(question))
                 showRemoveImagesConfirm = false
             }
         )
@@ -4181,26 +4489,13 @@ private fun ReviewQuestionEditorContent(
             )
         }
 
-        if (question.images.isNotEmpty()) {
-            GlassCard {
-                Text(
-                    text = "题目图片",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-                NoticeCard("图片按导入文档中的位置自动绑定。资料分析类共享图片会引用到后续题目；请重点核对图片是否属于本题。", warning = false)
-                Spacer(Modifier.height(12.dp))
-                QuestionImagesBlock(question.images, maxPreviewHeight = 360.dp, showMeta = true)
-                Spacer(Modifier.height(12.dp))
-                ActionPillButton(
-                    icon = Icons.Rounded.Delete,
-                    text = "移除本题图片",
-                    primary = false,
-                    onClick = { showRemoveImagesConfirm = true }
-                )
-            }
-        }
+        ReviewQuestionImagesWorkbenchCard(
+            question = question,
+            onQuestionChange = onQuestionChange,
+            onPasteIntoField = onPasteIntoField,
+            onPickImagesIntoField = onPickImagesIntoField,
+            onRequestRemoveAllImages = { showRemoveImagesConfirm = true }
+        )
 
         if (question.isMatching) GlassCard { MatchingEditor(question, onQuestionChange) } else if (question.type != QuestionType.CLOZE) GlassCard {
             Text(
@@ -4670,6 +4965,8 @@ private fun isReplaceableLocalImportWarning(warning: ImportWarning): Boolean {
     val message = displayImportWarningMessage(warning.message)
     return message in replaceableLocalImportWarningMessages ||
         message.startsWith("同一分区/题型内题号重复") ||
+        message.startsWith("图片标记 [[SHIROHA_IMAGE:") ||
+        (message.startsWith("本题绑定了 ") && message.contains("张图片")) ||
         isMultiBlankLocalWarning(message)
 }
 
@@ -4922,6 +5219,7 @@ private enum class ReviewFilter {
     NO_ANSWER,
     MISSING_ANALYSIS,
     IMAGE,
+    IMAGE_ISSUE,
     HARD_ERROR,
     AI_REVIEWED,
     AI_SUGGESTION,
@@ -4941,6 +5239,7 @@ private fun reviewFilterLabel(filter: ReviewFilter): String = when (filter) {
     ReviewFilter.NO_ANSWER -> "仅无答案"
     ReviewFilter.MISSING_ANALYSIS -> "缺/短解析"
     ReviewFilter.IMAGE -> "仅图片题"
+    ReviewFilter.IMAGE_ISSUE -> "图片异常"
     ReviewFilter.HARD_ERROR -> "仅硬错误"
     ReviewFilter.AI_REVIEWED -> "AI已核对"
     ReviewFilter.AI_SUGGESTION -> "仅AI建议"
@@ -5020,7 +5319,8 @@ private fun questionMatchesFilter(
         ReviewFilter.ANOMALY -> hasReviewAnomaly(question, warnings)
         ReviewFilter.NO_ANSWER -> question.answer.isEmpty()
         ReviewFilter.MISSING_ANALYSIS -> shouldApplyAiAnalysis(question)
-        ReviewFilter.IMAGE -> question.images.isNotEmpty()
+        ReviewFilter.IMAGE -> ImportImageReviewSupport.isImageQuestion(question)
+        ReviewFilter.IMAGE_ISSUE -> ImportValidator.hasImageIssue(question)
         ReviewFilter.HARD_ERROR -> hasHardReviewError(question, warnings)
         ReviewFilter.AI_REVIEWED -> question.id in aiReviewedQuestionIds.toSet()
         ReviewFilter.AI_SUGGESTION -> aiSuggestions.any(::isActionableAiSuggestion)
@@ -5325,12 +5625,13 @@ private fun readPlainImport(context: Context, uri: Uri, name: String): String? {
 private fun readImportedContent(
     context: Context,
     uri: Uri,
-    fileName: String
+    fileName: String,
+    markerPrefix: String = "img"
 ): QuestionImportAssetExtractor.DecodeResult {
     readPlainImport(context, uri, fileName)?.let { return QuestionImportAssetExtractor.DecodeResult.Success(QuestionImportAssetExtractor.ImportedContent(it)) }
     val bytes = context.contentResolver.openInputStream(uri)?.use { LimitedImportStream(it).readBytes() }
         ?: return QuestionImportAssetExtractor.DecodeResult.Failure("文件无法读取，请确认文件仍可访问。")
-    return QuestionImportAssetExtractor.decodeDetailed(context, bytes, fileName)
+    return QuestionImportAssetExtractor.decodeDetailed(context, bytes, fileName, markerPrefix)
 }
 
 private fun readImportedText(context: Context, uri: Uri, fileName: String): TextImportDecoder.DecodeResult {

@@ -16,38 +16,55 @@ import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
  * 旧版无 marker 的题尾图由渲染层兜底展示，不改写原题干。
  */
 object QuestionImageBinder {
-    private val materialRangeRegex = Regex("""回答\s*(\d+)\s*[~～\-—至到]\s*(\d+)\s*题""")
+    private val materialRangeRegex = Regex(
+        """(?:回答|完成)\s*(?:第\s*)?(\d+)\s*[~～\-—至到]\s*(\d+)\s*题|(?:根据|阅读|结合|由|见).{0,20}(?:图|表|材料|资料).{0,12}第\s*(\d+)\s*[~～\-—至到]\s*(\d+)\s*题"""
+    )
 
     fun attach(result: ImportResult, images: List<QuestionImportAssetExtractor.ExtractedImportImage>): ImportResult {
         if (images.isEmpty()) return result
-        val markerToImage = images.associate { (QuestionImageMarker.markerId(it.marker) ?: it.marker) to it.image }
+        val markerToImage = images.associate { entry ->
+            val rawId = (QuestionImageMarker.markerId(entry.marker) ?: entry.marker).trim()
+            val normalizedImage = if (entry.image.id.isBlank()) entry.image.copy(id = rawId) else entry.image
+            rawId.lowercase() to normalizedImage
+        }
         val usedMarkers = mutableSetOf<String>()
         val optionIds = mutableSetOf<String>()
         val attached = result.questions.map { question ->
             val markers = markersInQuestion(question)
-            usedMarkers += markers
+            usedMarkers += markers.map { it.lowercase() }
             val options = question.options.map optionLoop@ { option ->
                 val ids = QuestionImageMarker.idsIn(option.text)
                 if (ids.isEmpty()) return@optionLoop option
                 val urls = ids.mapNotNull { id ->
-                    val image = markerToImage[id] ?: return@mapNotNull null
+                    val key = id.lowercase()
+                    val image = markerToImage[key] ?: return@mapNotNull null
                     val file = java.io.File(image.localPath)
-                    if (!file.isFile || file.length() !in 1..2_999_970L) return@mapNotNull null
-                    val mime = when (file.extension.lowercase()) {
-                        "jpg", "jpeg" -> "image/jpeg"
-                        "webp" -> "image/webp"
-                        "gif" -> "image/gif"
-                        else -> "image/png"
+                    if (!file.isFile || file.length() <= 0L) return@mapNotNull null
+                    val (bytes, mime) = if (file.length() <= 2_999_970L) {
+                        val detectedMime = when (file.extension.lowercase()) {
+                            "jpg", "jpeg" -> "image/jpeg"
+                            "webp" -> "image/webp"
+                            "gif" -> "image/gif"
+                            else -> "image/png"
+                        }
+                        file.readBytes() to detectedMime
+                    } else {
+                        QuestionImportAssetExtractor.compressForOptionLimit(file) ?: return@mapNotNull null
                     }
-                    optionIds += id
-                    OptionPictures.encode(file.readBytes(), mime)
+                    optionIds += key
+                    OptionPictures.encode(bytes, mime)
                 }
                 val hint = if (urls.size < ids.size) " [图片需核对]" else ""
                 option.copy(text = OptionPictures.compose(cleanOptionText(option.text) + hint, urls))
             }
-            val body = QuestionImageProtocol.extractMarkers(question.question).map { it.id } +
-                QuestionImageProtocol.extractMarkers(question.analysis).map { it.id }
-            val questionImages = markers.filter { it !in optionIds || it in body }.mapNotNull { markerToImage[it] }
+            val body = (QuestionImageProtocol.extractMarkers(question.question).map { it.id } +
+                QuestionImageProtocol.extractMarkers(question.analysis).map { it.id })
+                .map { it.lowercase() }
+                .toSet()
+            val questionImages = markers.filter { id ->
+                val key = id.lowercase()
+                key !in optionIds || key in body
+            }.mapNotNull { markerToImage[it.lowercase()] }
             canonicalizeMarkers(question).copy(options = options).let { cleaned ->
                 if (questionImages.isEmpty()) cleaned else cleaned.copy(images = mergeImages(cleaned.images, questionImages))
             }
@@ -57,7 +74,7 @@ object QuestionImageBinder {
 
         val boundCount = attached.sumOf { it.images.size + it.options.sumOf { option -> OptionPictures.sources(option.text).size } }
         val uniqueBound = (attached.flatMap { it.images } + optionIds.mapNotNull(markerToImage::get)).map { it.localPath }.distinct().size
-        val unboundCount = images.count { (QuestionImageMarker.markerId(it.marker) ?: it.marker) !in usedMarkers }
+        val unboundCount = images.count { (QuestionImageMarker.markerId(it.marker) ?: it.marker).trim().lowercase() !in usedMarkers }
         val imageWarnings = buildList {
             add(
                 ImportWarning(
@@ -77,9 +94,20 @@ object QuestionImageBinder {
             }
         }
 
+        val missingMarkerPrefix = Regex("""^图片标记 \[\[SHIROHA_IMAGE:([^]]+)]] 缺少对应图片""")
+        val cleanedWarnings = result.warnings.filterNot { warning ->
+            val missingId = missingMarkerPrefix.find(warning.message)?.groupValues?.get(1) ?: return@filterNot false
+            attached.any { q ->
+                q.number == warning.questionNumber &&
+                    (q.images.any { it.id.equals(missingId, ignoreCase = true) } ||
+                        !QuestionImageProtocol.extractMarkers(q.question + "\n" + q.analysis)
+                            .any { it.id.equals(missingId, ignoreCase = true) })
+            }
+        }
+
         return result.copy(
             questions = attached,
-            warnings = result.warnings + imageWarnings,
+            warnings = cleanedWarnings + imageWarnings,
             diagnostics = result.diagnostics.copy(
                 notes = result.diagnostics.notes + "图片导入：检测 ${images.size} 张，题目引用 $boundCount 次，唯一绑定 $uniqueBound 张。"
             )
@@ -112,8 +140,10 @@ object QuestionImageBinder {
         questions.forEachIndexed { index, question ->
             if (question.images.isEmpty()) return@forEachIndexed
             val match = materialRangeRegex.find(question.question) ?: return@forEachIndexed
-            val start = match.groupValues[1].toIntOrNull() ?: return@forEachIndexed
-            val end = match.groupValues[2].toIntOrNull() ?: return@forEachIndexed
+            val startText = match.groupValues[1].ifBlank { match.groupValues[3] }
+            val endText = match.groupValues[2].ifBlank { match.groupValues[4] }
+            val start = startText.toIntOrNull() ?: return@forEachIndexed
+            val end = endText.toIntOrNull() ?: return@forEachIndexed
             if (end < start || end - start > 20) return@forEachIndexed
             val count = end - start + 1
             for (offset in 1 until count) {

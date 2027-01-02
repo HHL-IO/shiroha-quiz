@@ -181,13 +181,17 @@ object TextImportDecoder {
     internal fun decodeXlsxWithMarkers(
         bytes: ByteArray,
         markersBySheetRow: Map<String, Map<Int, List<String>>>,
-        markerColumns: Map<String, Int> = emptyMap()
-    ): String? = readZipEntriesResult(bytes).getOrNull()?.let { decodeXlsxFromEntries(it, markersBySheetRow, markerColumns) }
+        markerColumns: Map<String, Int> = emptyMap(),
+        dispImgMarkers: Map<String, String> = emptyMap()
+    ): String? = readZipEntriesResult(bytes).getOrNull()?.let {
+        decodeXlsxFromEntries(it, markersBySheetRow, markerColumns, dispImgMarkers)
+    }
 
     private fun decodeXlsxFromEntries(
         entries: List<RawZipEntry>,
         markersBySheetRow: Map<String, Map<Int, List<String>>> = emptyMap(),
-        markerColumns: Map<String, Int> = emptyMap()
+        markerColumns: Map<String, Int> = emptyMap(),
+        dispImgMarkers: Map<String, String> = emptyMap()
     ): String? {
         val sharedStrings = entries.firstOrNull { it.name == "xl/sharedStrings.xml" }
             ?.bytes
@@ -205,7 +209,7 @@ object TextImportDecoder {
             .mapNotNull { entry ->
                 extractSpreadsheetRows(
                     entry.bytes.toString(Charsets.UTF_8), sharedStrings,
-                    markersBySheetRow[entry.name].orEmpty(), markerColumns
+                    markersBySheetRow[entry.name].orEmpty(), markerColumns, dispImgMarkers
                 )
                     .takeIf { it.isNotBlank() }
             }
@@ -528,13 +532,17 @@ object TextImportDecoder {
             .toList()
     }
 
+    private val dispImgFormulaRegex = Regex("""DISPIMG\(\s*"([^"]+)"(?:\s*,\s*\d+)?\s*\)""", RegexOption.IGNORE_CASE)
+
     private fun extractSpreadsheetRows(
         xml: String,
         sharedStrings: List<String>,
         markersByRow: Map<Int, List<String>> = emptyMap(),
-        markerColumns: Map<String, Int> = emptyMap()
+        markerColumns: Map<String, Int> = emptyMap(),
+        dispImgMarkers: Map<String, String> = emptyMap()
     ): String {
         var optionColumns = emptySet<Int>()
+        var analysisColumn: Int? = null
         var stemColumn: Int? = null
         var headerRowNumber: Int? = null
         var seenRows = 0
@@ -549,7 +557,7 @@ object TextImportDecoder {
                     val cellXml = cellMatch.value
                     val columnIndex = extractCellColumnIndex(cellXml) ?: nextColumn
                     nextColumn = columnIndex + 1
-                    val cellText = extractSpreadsheetCellText(cellXml, sharedStrings)
+                    val cellText = extractSpreadsheetCellText(cellXml, sharedStrings, dispImgMarkers)
                     if (!cellText.isNullOrBlank()) {
                         cells[columnIndex] = cellText
                             .replace("\r\n", "\n")
@@ -564,13 +572,19 @@ object TextImportDecoder {
                     if (candidate != null && cells.values.any { it.trim() in setOf("答案", "正确答案", "参考答案", "题型", "类型", "解析") }) {
                         stemColumn = candidate
                         optionColumns = cells.filterValues { ExcelQuestionTableParser.isOptionColumn(it) }.keys
+                        analysisColumn = cells.entries.firstOrNull { ExcelQuestionTableParser.isAnalysisColumn(it.value) }?.key
                         headerRowNumber = rowNumber
                     }
                 }
                 val stem = stemColumn
                 if (stem != null && rowNumber != headerRowNumber && cells[stem]?.isNotBlank() == true && markersByRow[rowNumber]?.isNotEmpty() == true) {
                     for (marker in markersByRow.getValue(rowNumber)) {
-                        val target = markerColumns[marker]?.takeIf { it in optionColumns } ?: stem
+                        val anchorCol = markerColumns[marker]
+                        val target = when {
+                            anchorCol != null && anchorCol in optionColumns -> anchorCol
+                            anchorCol != null && anchorCol == analysisColumn -> anchorCol
+                            else -> stem
+                        }
                         cells[target] = (cells[target].orEmpty() + " " + marker).trim()
                     }
                 }
@@ -586,9 +600,21 @@ object TextImportDecoder {
         return rows.joinToString("\n")
     }
 
-    private fun extractSpreadsheetCellText(cellXml: String, sharedStrings: List<String>): String? {
+    private fun extractSpreadsheetCellText(
+        cellXml: String,
+        sharedStrings: List<String>,
+        dispImgMarkers: Map<String, String> = emptyMap()
+    ): String? {
+        if (dispImgMarkers.isNotEmpty()) {
+            val formula = extractFirstTagText(cellXml, "f")
+            if (formula != null) {
+                val match = dispImgFormulaRegex.find(formula)
+                val marker = match?.groupValues?.get(1)?.let { dispImgMarkers[it] }
+                if (marker != null) return marker
+            }
+        }
         val cellType = extractAttribute(cellXml, "t")
-        return when (cellType) {
+        val raw = when (cellType) {
             "s" -> {
                 val index = extractFirstTagText(cellXml, "v")?.trim()?.toIntOrNull()
                 index?.let { sharedStrings.getOrNull(it) }
@@ -604,7 +630,14 @@ object TextImportDecoder {
                     ?: extractFirstTagText(cellXml, "v")
                     ?: extractFirstTagText(cellXml, "t")
             }
-        }?.replace("_x000D_", "\n")
+        }?.replace("_x000D_", "\n") ?: return null
+        return if (dispImgMarkers.isNotEmpty() && raw.contains("DISPIMG(", ignoreCase = true)) {
+            dispImgFormulaRegex.replace(raw) { hit ->
+                dispImgMarkers[hit.groupValues[1]] ?: hit.value
+            }
+        } else {
+            raw
+        }
     }
 
     private fun extractSpreadsheetRichText(xml: String): String {

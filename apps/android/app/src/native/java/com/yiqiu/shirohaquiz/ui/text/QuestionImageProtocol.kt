@@ -305,10 +305,11 @@ object QuestionImageProtocol {
         """([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"""
     )
     private val htmlImgSrcRegex = Regex(
-        """<img\b[^>]*\bsrc\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)""",
+        """<img\b[^>]*\b(?:src|data-src|data-original|data-lazy-src)\s*=\s*(?:"[^"]+"|'[^']+'|[^\s>]+)""",
         setOf(RegexOption.IGNORE_CASE)
     )
     private val htmlTableRowRegex = Regex("""<table\b[^>]*>[\s\S]*?<tr\b""", RegexOption.IGNORE_CASE)
+    private val htmlMathOrPreRegex = Regex("""<(?:math|pre)\b""", RegexOption.IGNORE_CASE)
     private val htmlInputRegex = Regex("""<input\b([^>]*)>""", setOf(RegexOption.IGNORE_CASE))
     private val htmlInputTypeRegex = Regex(
         """\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
@@ -327,6 +328,7 @@ object QuestionImageProtocol {
         if (!raw.contains('<')) return false
         if (htmlTableRowRegex.containsMatchIn(raw)) return true
         if (htmlImgSrcRegex.containsMatchIn(raw)) return true
+        if (htmlMathOrPreRegex.containsMatchIn(raw)) return true
         htmlInputRegex.findAll(raw).forEach { match ->
             val typeMatch = htmlInputTypeRegex.find(match.groupValues[1])
             val type = listOfNotNull(
@@ -418,23 +420,64 @@ object QuestionImageProtocol {
         private var emittedSoFar = existingText
         private val inlineImages = ArrayList<PendingImage>()
         private val pendingImages = ArrayList<PendingImage>()
+        private val preBlocks = ArrayList<String>()
         private var tableCount = 0
         private var inputCount = 0
         private var imageCount = 0
 
         fun convert(html: String): HtmlConversionResult {
-            val text = walk(parseHtmlTree(html), false)
+            var text = walk(parseHtmlTree(html), false)
                 .replace("\r", "")
                 .replace('\u00a0', ' ')
                 .replace(Regex("""[ \t]+\n"""), "\n")
                 .replace(Regex("""\n[ \t]+"""), "\n")
                 .replace(Regex("""\n{3,}"""), "\n\n")
                 .trim()
+            preBlocks.forEachIndexed { index, block ->
+                text = text.replace("__SHIROHA_PRE_BLOCK_${index}__", block)
+            }
             return HtmlConversionResult(text, inlineImages, pendingImages, tableCount, inputCount, imageCount)
         }
 
+        private fun resolveImgSrc(attrs: Map<String, String>): String {
+            val rawSrc = attrs["src"]?.trim().orEmpty()
+            val isPlaceholder = rawSrc.isEmpty() ||
+                rawSrc.equals("about:blank", ignoreCase = true) ||
+                rawSrc.startsWith("data:image/gif;base64,R0lGODlhAQAB", ignoreCase = true)
+            if (!isPlaceholder) return rawSrc
+            for (key in listOf("data-src", "data-original", "data-lazy-src", "data-url")) {
+                val candidate = attrs[key]?.trim().orEmpty()
+                if (candidate.isNotEmpty() && !candidate.equals("about:blank", ignoreCase = true)) {
+                    return candidate
+                }
+            }
+            return rawSrc
+        }
+
+        private fun findTexAnnotation(node: HtmlNode): String? {
+            if (node.tag == "annotation") {
+                val enc = node.attrs["encoding"]?.lowercase().orEmpty()
+                if (enc.contains("tex") || enc.contains("latex")) {
+                    val raw = extractRawText(node).trim()
+                    if (raw.isNotEmpty()) return raw
+                }
+            }
+            for (child in node.children) {
+                findTexAnnotation(child)?.let { return it }
+            }
+            return null
+        }
+
+        private fun extractRawText(node: HtmlNode): String {
+            node.text?.let { return it }
+            if (skipHtmlTags.contains(node.tag)) return ""
+            if (node.tag == "br") return "\n"
+            val inner = node.children.joinToString("") { extractRawText(it) }
+            return if (node.tag == "p" || node.tag == "div") "$inner\n" else inner
+        }
+
         private fun allocateImg(src: String, alt: String): String {
-            val id = nextImageId(allocatedIds, "")
+            val id = nextImageId(allocatedIds, emittedSoFar)
             val cleanAlt = alt.trim().ifBlank { id }
             allocatedIds.add(id)
             emittedSoFar += " ${formatMarker(id)}"
@@ -468,6 +511,23 @@ object QuestionImageProtocol {
             node.text?.let { return it }
             val tag = node.tag
             if (skipHtmlTags.contains(tag)) return ""
+            val classes = node.attrs["class"]?.split(Regex("""\s+""")).orEmpty()
+            if ("katex-html" in classes) return ""
+            if (tag == "math") {
+                val tex = findTexAnnotation(node)
+                if (tex != null) {
+                    val isBlock = node.attrs["display"]?.equals("block", ignoreCase = true) == true
+                    return if (isBlock) "\n\$\$\n$tex\n\$\$\n" else "\$$tex\$"
+                }
+            }
+            if (tag == "pre") {
+                val rawCode = extractRawText(node).replace("\r", "").trim('\n')
+                if (rawCode.isBlank()) return ""
+                val fenced = "```\n$rawCode\n```"
+                val placeholder = "__SHIROHA_PRE_BLOCK_${preBlocks.size}__"
+                preBlocks.add(fenced)
+                return if (inTableCell) " $placeholder " else "\n$placeholder\n"
+            }
             if (tag == "br") return if (inTableCell) " " else "\n"
             if (tag == "input") {
                 val type = node.attrs["type"]?.lowercase() ?: "text"
@@ -476,7 +536,7 @@ object QuestionImageProtocol {
                 return "____"
             }
             if (tag == "img") {
-                val src = node.attrs["src"]?.trim().orEmpty()
+                val src = resolveImgSrc(node.attrs)
                 if (src.isEmpty()) return ""
                 val w = node.attrs["width"]?.toIntOrNull() ?: 0
                 val h = node.attrs["height"]?.toIntOrNull() ?: 0

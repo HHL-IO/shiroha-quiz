@@ -125,4 +125,42 @@ class QuestionImageProtocolTest {
         val res = QuestionImageProtocol.convertRichHtmlToStructuredText(html)
         assertEquals("A & B A B  C", res.text)
     }
+
+    @Test
+    fun consecutiveRichHtmlConversionsDoNotCollideOnMarkerIds() {
+        val firstHtml = """<p>题1：<img src="https://example.edu.cn/fig1.png" alt="图1"></p>"""
+        val first = QuestionImageProtocol.convertRichHtmlToStructuredText(firstHtml)
+        assertTrue(first.text.contains("[[SHIROHA_IMAGE:img_0001]]"))
+
+        val secondHtml = """
+            <p>题2：<img src="https://example.edu.cn/fig2.png" alt="图2"></p>
+            <p>题3：<img src="https://example.edu.cn/fig3.png" alt="图3"></p>
+        """.trimIndent()
+        val second = QuestionImageProtocol.convertRichHtmlToStructuredText(
+            secondHtml,
+            existingIds = emptyList(),
+            existingText = first.text
+        )
+        assertFalse("Second paste must not reuse img_0001: ${second.text}", second.text.contains("[[SHIROHA_IMAGE:img_0001]]"))
+        assertTrue("Second paste should allocate img_0002: ${second.text}", second.text.contains("[[SHIROHA_IMAGE:img_0002]]"))
+        assertTrue("Second paste should allocate img_0003: ${second.text}", second.text.contains("[[SHIROHA_IMAGE:img_0003]]"))
+    }
+
+    @Test
+    fun convertRichHtmlHandlesLazyImgKatexAndPreCodeBlocks() {
+        val html = """
+            <p>观察公式 <span class="katex"><span class="katex-mathml"><math><semantics><annotation encoding="application/x-tex">x^2+y^2=1</annotation></semantics></math></span><span class="katex-html">x2+y2=1</span></span></p>
+            <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" data-src="https://cdn.example.com/real.png" alt="真实图">
+            <pre><code>if (x &gt; 0) {
+    return x;
+}</code></pre>
+        """.trimIndent()
+        assertTrue(QuestionImageProtocol.hasRichHtmlStructure(html))
+        val res = QuestionImageProtocol.convertRichHtmlToStructuredText(html)
+        assertTrue("KaTeX should recover LaTeX inline math: ${res.text}", res.text.contains("\$x^2+y^2=1\$"))
+        assertFalse("katex-html duplicate text must be dropped: ${res.text}", res.text.contains("x2+y2=1"))
+        assertEquals(1, res.pendingImages.size)
+        assertEquals("https://cdn.example.com/real.png", res.pendingImages[0].src)
+        assertTrue("Code block fence and indentation preserved: ${res.text}", res.text.contains("```\nif (x > 0) {\n    return x;\n}\n```"))
+    }
 }

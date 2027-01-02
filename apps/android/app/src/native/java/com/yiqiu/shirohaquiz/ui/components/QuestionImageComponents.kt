@@ -174,7 +174,7 @@ fun QuestionImageInlineCard(
 }
 
 @Composable
-private fun QuestionImagePreview(
+fun QuestionImagePreview(
     image: QuestionImage,
     maxPreviewHeight: Dp,
     showMeta: Boolean,

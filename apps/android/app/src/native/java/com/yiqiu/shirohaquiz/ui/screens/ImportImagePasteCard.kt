@@ -1,6 +1,7 @@
 package com.yiqiu.shirohaquiz.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -12,14 +13,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -35,9 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.importer.assets.QuestionImageAssetManager
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImageMarker
+import com.yiqiu.shirohaquiz.importer.assets.QuestionImportAssetExtractor
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
+import com.yiqiu.shirohaquiz.ui.components.QuestionImagePreview
+import com.yiqiu.shirohaquiz.ui.text.ImportImageReviewSupport
 import com.yiqiu.shirohaquiz.ui.text.QuestionImageProtocol
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
 import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
@@ -58,6 +67,11 @@ internal fun ImportImagePasteCard(
     onRefreshStorage: () -> Unit,
     onLoadDemoBank: (() -> Unit)? = null,
     onCleanupOrphans: (() -> QuestionImageAssetManager.OrphanCleanupResult)? = null,
+    onRetryFetchPending: (() -> Unit)? = null,
+    draftImages: List<QuestionImportAssetExtractor.ExtractedImportImage> = emptyList(),
+    rawText: String = "",
+    onInsertMarker: ((String) -> Unit)? = null,
+    onRemoveDraftImage: ((String) -> Unit)? = null,
     enabled: Boolean = true
 ) {
     var cleanupFeedback by remember { mutableStateOf<String?>(null) }
@@ -173,11 +187,84 @@ internal fun ImportImagePasteCard(
                                 fontWeight = FontWeight.Medium,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (pendingImages.isNotEmpty() && onRetryFetchPending != null) {
+                                TextButton(
+                                    onClick = onRetryFetchPending,
+                                    enabled = enabled,
+                                    modifier = Modifier.testTag("import_retry_fetch_pending")
+                                ) { Text("抓取外链") }
+                            }
                             TextButton(
                                 onClick = onClearDrafts,
                                 enabled = enabled,
                                 modifier = Modifier.testTag("import_clear_drafts")
                             ) { Text("清空草稿图片") }
+                        }
+                        if (draftImages.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("import_draft_thumbnails"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                draftImages.forEach { entry ->
+                                    val id = QuestionImageMarker.markerId(entry.marker) ?: entry.image.id.ifBlank { "img" }
+                                    val referenced = ImportImageReviewSupport.isDraftReferencedInText(entry, rawText)
+                                    Surface(
+                                        modifier = Modifier.width(128.dp),
+                                        shape = RoundedCornerShape(ShirohaRadius.Md),
+                                        color = ShirohaColors.CardWhite62,
+                                        border = BorderStroke(1.dp, ShirohaColors.LineSoft)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            QuestionImagePreview(
+                                                image = entry.image,
+                                                maxPreviewHeight = 64.dp,
+                                                showMeta = false,
+                                                onOpen = {}
+                                            )
+                                            Text(
+                                                text = "$id · ${if (referenced) "已引用" else "未引用"}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (referenced) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                if (onInsertMarker != null) {
+                                                    TextButton(
+                                                        onClick = { onInsertMarker(entry.marker) },
+                                                        enabled = enabled
+                                                    ) {
+                                                        Text("插入", style = MaterialTheme.typography.labelSmall)
+                                                    }
+                                                }
+                                                if (onRemoveDraftImage != null) {
+                                                    TextButton(
+                                                        onClick = { onRemoveDraftImage(id) },
+                                                        enabled = enabled,
+                                                        modifier = Modifier.testTag("import_draft_remove_$id")
+                                                    ) {
+                                                        Text(
+                                                            "删",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.error
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (pendingImages.isNotEmpty()) {
                             Spacer(Modifier.height(6.dp))
@@ -190,6 +277,19 @@ internal fun ImportImagePasteCard(
                                         label = {
                                             Text("${pending.id} 待补图 · 点此补全",
                                                 style = MaterialTheme.typography.labelSmall)
+                                        },
+                                        trailingIcon = {
+                                            IconButton(
+                                                onClick = { onDropPending(pending.id) },
+                                                enabled = enabled,
+                                                modifier = Modifier.size(20.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = "丢弃 ${pending.id}",
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                            }
                                         }
                                     )
                                 }

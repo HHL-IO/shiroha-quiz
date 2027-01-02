@@ -399,8 +399,8 @@ object DocumentRecognitionManager {
             return false
         }
         isPreparingImport = true
-        val includeImages = target == DocumentImportTarget.QUESTIONS
-        val assets = if (includeImages) resultImages.filterNot { it.excluded } else emptyList()
+        val isAnswers = target == DocumentImportTarget.ANSWERS
+        val assets = resultImages.filterNot { it.excluded }
         val destination = File(appContext.filesDir, "question_assets/ocr_${UUID.randomUUID()}")
         try {
             val copied = withContext(Dispatchers.IO) {
@@ -411,21 +411,40 @@ object DocumentRecognitionManager {
                     require(source.canonicalPath.startsWith(recognitionDir().canonicalPath + File.separator)) { "临时图片来源无效。" }
                     val targetFile = File(destination, "img_${index + 1}.${source.extension}")
                     source.copyTo(targetFile)
-                    QuestionImportAssetExtractor.ExtractedImportImage(asset.marker,
-                        asset.image.copy(localPath = targetFile.absolutePath, order = index + 1))
+                    val finalId = if (isAnswers) {
+                        "ans_img_${(index + 1).toString().padStart(4, '0')}"
+                    } else {
+                        QuestionImageMarker.markerId(asset.marker) ?: asset.image.id.ifBlank {
+                            "img_${(index + 1).toString().padStart(4, '0')}"
+                        }
+                    }
+                    val finalMarker = if (isAnswers) QuestionImageMarker.canonical(finalId) else asset.marker
+                    QuestionImportAssetExtractor.ExtractedImportImage(
+                        finalMarker,
+                        asset.image.copy(id = finalId, localPath = targetFile.absolutePath, order = index + 1)
+                    )
                 }
             }
             require(task?.id == current.id) { "识别任务已切换，请重新进入导入。" }
             resultSaveJob?.cancel()
             withContext(Dispatchers.IO) { current.resultPath?.let(::File)?.writeText(clean, Charsets.UTF_8) }
+            val renamedText = if (isAnswers) {
+                assets.zip(copied).fold(clean) { value, (original, renamed) ->
+                    value.replace(original.marker, renamed.marker)
+                }
+            } else {
+                clean
+            }
             pendingImportDraft = DocumentImportDraft(
                 id = UUID.randomUUID().toString(),
                 sourceFileName = current.fileName,
-                text = resultImages.filter { !includeImages || it.excluded }
-                    .fold(clean) { value, asset -> value.replace(asset.marker, "") },
-                hasImageReferences = includeImages && current.hasImageReferences,
+                text = resultImages.filter { it.excluded }
+                    .fold(renamedText) { value, asset -> value.replace(asset.marker, "") },
+                hasImageReferences = copied.isNotEmpty() || (!isAnswers && current.hasImageReferences),
                 images = copied,
-                imageAssignments = assets.mapNotNull { asset -> asset.targetQuestionIndex?.let { asset.image.id to it } }.toMap(),
+                imageAssignments = if (isAnswers) emptyMap() else assets.mapNotNull { asset ->
+                    asset.targetQuestionIndex?.let { asset.image.id to it }
+                }.toMap(),
                 target = target
             )
             cleanupAfterImportTaskId = current.id
