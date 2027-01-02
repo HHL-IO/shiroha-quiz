@@ -231,6 +231,7 @@ fun ShirohaAppShell() {
     var selectedRootTab by rememberSaveable { mutableStateOf(MainTab.Home) }
     var wrongBookBankId by rememberSaveable { mutableStateOf<String?>(null) }
     var diagnosisBankId by rememberSaveable { mutableStateOf<String?>(null) }
+    var diagnosisRangeMode by rememberSaveable { mutableStateOf<Int?>(null) }
 
     fun currentRouteSnapshot() = AppRouteSnapshot(
         tab = currentTab,
@@ -450,7 +451,13 @@ fun ShirohaAppShell() {
                             { navigateTo(MainTab.WrongBookPreference) },
                             { navigateTo(MainTab.Exam) },
                             onOpenWeaknessDiagnosis = {
+                                diagnosisRangeMode = null
                                 diagnosisBankId = null
+                                navigateTo(MainTab.WeaknessDiagnosis)
+                            },
+                            onOpenWeaknessDiagnosisWithScope = { rangeMode, bankId ->
+                                diagnosisRangeMode = rangeMode
+                                diagnosisBankId = bankId
                                 navigateTo(MainTab.WeaknessDiagnosis)
                             }
                         )
@@ -458,7 +465,8 @@ fun ShirohaAppShell() {
                             onBack = { navigateBack() },
                             onGoPractice = { navigateRoot(MainTab.Practice) },
                             onOpenAiSettings = { navigateTo(MainTab.AiSettings) },
-                            initialBankId = diagnosisBankId
+                            initialBankId = diagnosisBankId,
+                            initialRangeMode = diagnosisRangeMode
                         )
                         MainTab.Home -> HomeScreen(
                             onGoImport = { navigateRoot(MainTab.Import) },
@@ -572,6 +580,7 @@ fun ShirohaAppShell() {
                             onBack = { navigateBack() },
                             onGoPractice = { navigateRoot(MainTab.Practice) },
                             onOpenWeaknessDiagnosis = { bankId ->
+                                diagnosisRangeMode = if (bankId != null) 0 else 2
                                 diagnosisBankId = bankId
                                 navigateTo(MainTab.WeaknessDiagnosis)
                             },

@@ -5,6 +5,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -15,7 +18,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.yiqiu.shirohaquiz.state.*
 import com.yiqiu.shirohaquiz.state.QuizRepository as Quiz
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsBadge
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsCompactFilterRow
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsEmptyStateCard
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsMetricGrid
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsMetricItem
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsSegmentedBar
+import com.yiqiu.shirohaquiz.ui.components.AnalyticsTopBar
 import com.yiqiu.shirohaquiz.ui.components.GlassCard
+import com.yiqiu.shirohaquiz.ui.components.analyticsAccuracyColor
+import com.yiqiu.shirohaquiz.ui.theme.ShirohaColors
+import com.yiqiu.shirohaquiz.ui.theme.ShirohaDimens
+import com.yiqiu.shirohaquiz.ui.theme.ShirohaRadius
 import java.time.*
 import java.time.format.DateTimeFormatter
 
@@ -27,7 +41,6 @@ private fun Long.span(): String = when {
     this > 0 -> sec()
     else -> "—"
 }
-private val shortDay = DateTimeFormatter.ofPattern("MM/dd")
 private val timeStamp = DateTimeFormatter.ofPattern("MM/dd HH:mm")
 private fun StudyRecord.dateLabel() = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).format(timeStamp)
 private fun List<Attempt>.mean() = mapNotNull { it.ms }.takeIf { it.isNotEmpty() }?.average()
@@ -36,16 +49,6 @@ private fun Attempt.outcome() = when {
     !graded -> "未判分"
     result.correct -> "答对"
     else -> "答错"
-}
-private val categories = listOf("普通已练","已掌握","待复习","薄弱","未做")
-private val buckets = listOf("10 秒以内","10–30 秒","30–60 秒","1–2 分钟","超过 2 分钟")
-private fun bucket(ms: Long) = listOf(10000,30000,60000,120000).count { ms > it }
-
-@Composable
-private fun Choices(labels: List<String>, active: Int, choose: (Int) -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        labels.forEachIndexed { i, label -> StudyChoice(i == active, { choose(i) }) { Text(label) } }
-    }
 }
 
 @Composable
@@ -74,91 +77,18 @@ private fun Values(vararg pairs: Pair<String,String>) {
 }
 
 @Composable
-private fun StudyCalendar(days: Map<LocalDate, Int>, picked: String, select: (String)->Unit) {
-    var month by rememberSaveable { mutableStateOf((days.keys.maxOrNull() ?: LocalDate.now()).withDayOfMonth(1).toString()) }
-    val start = LocalDate.parse(month)
-    val peak = days.values.maxOrNull() ?: 1
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("学习日历", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        TextButton({ month = start.minusMonths(1).toString() }) { Text("‹") }
-        Text("${start.year} / ${start.monthValue}")
-        TextButton({ month = start.plusMonths(1).toString() },enabled = start.plusMonths(1) <= LocalDate.now()) { Text("›") }
-    }
-    Row { "一二三四五六日".forEach { Box(Modifier.weight(1f),contentAlignment = Alignment.Center) { Text("$it",style = MaterialTheme.typography.labelSmall) } } }
-    val offset = start.dayOfWeek.value - 1
-    repeat((start.lengthOfMonth()+offset+6)/7) { week ->
-        Row {
-            repeat(7) { weekday ->
-                val day = start.plusDays((week*7+weekday-offset).toLong())
-                val count = days[day] ?: 0
-                val active = day.toString() == picked
-                val colors = MaterialTheme.colorScheme
-                Box(Modifier.weight(1f).height(40.dp).padding(2.dp).background(
-                    if (active) colors.primary else colors.primary.copy(alpha = if (count == 0) 0f else .09f+.24f*count/peak),
-                    RoundedCornerShape(9.dp)).clickable(enabled = count > 0 && day.month == start.month) { select(day.toString()) },
-                    contentAlignment = Alignment.Center) {
-                    if (day.month == start.month) Text(day.dayOfMonth.toString(),style = MaterialTheme.typography.labelMedium,
-                        color = if (active) colors.onPrimary else colors.onSurface.copy(alpha = if (count>0) 1f else .48f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Trend(sessions: List<StudySession>, exams: Boolean, picked: String, select: (String)->Unit) {
-    var metric by rememberSaveable(exams) { mutableStateOf(0) }
-    val byDay = sessions.groupBy { it.day }
-    val labels = if (exams) listOf("得分率","正确率","用时","作答量","平均用时") else listOf("用时","作答量","正确率","平均用时")
-    Choices(labels,metric) { metric = it }
-    val series = byDay.entries.sortedBy { it.key }.map { (day, rows) ->
-        val answers = rows.flatMap { it.answers }
-        val v = when (labels[metric]) {
-            "得分率" -> rows.mapNotNull { it.scoreRate }.takeIf { it.isNotEmpty() }?.average()
-            "用时" -> rows.sumOf { it.duration }.toDouble().takeIf { it > 0 }
-            "正确率" -> answers.accuracy()
-            "平均用时" -> answers.mean()
-            else -> answers.count { it.answered }.toDouble()
-        }
-        val text = when (labels[metric]) {
-            "用时" -> v?.toLong()?.span() ?: "—"
-            "平均用时" -> v.sec()
-            "作答量" -> "${v?.toInt()} 题"
-            else -> v.percent()
-        }
-        Triple(day,v,text)
-    }
-    val peak = if (labels[metric].endsWith("率")) 100.0 else (series.maxOfOrNull { it.second ?: 0.0 } ?: 0.0).coerceAtLeast(1.0)
-    val scroll = rememberLazyListState()
-    LaunchedEffect(series.size) { if (series.isNotEmpty()) scroll.scrollToItem((series.size-4).coerceAtLeast(0)) }
-    LazyRow(Modifier.fillMaxWidth(),state = scroll,horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        items(series) { (day,value,label) ->
-            val active = day.toString() == picked
-            val brand = MaterialTheme.colorScheme.primary
-            Column(Modifier.width(78.dp).clickable { select(day.toString()) }.padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label,style = MaterialTheme.typography.labelSmall)
-                Box(Modifier.height(88.dp),contentAlignment = Alignment.BottomCenter) {
-                    Box(Modifier.width(24.dp).height((if (value == null) 0 else 3+(value*85/peak).toInt()).dp)
-                        .background(brand.copy(alpha = if (active || picked.isEmpty()) 1f else .38f), RoundedCornerShape(7.dp)))
-                }
-                Text(day.format(shortDay),style = MaterialTheme.typography.labelMedium,color = if (active) brand else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-    }
-    Text("按有记录的日期展示 · 点选日期查看场次",style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun StudyReport(entry: Int, pool: List<PracticeQuestionSource>, groups: List<Set<StudyKey>>,
-    ids: Set<String>, keys: Set<StudyKey>?, all: Boolean, practice: () -> Unit, exam: () -> Unit, close: () -> Unit) {
+    ids: Set<String>, keys: Set<StudyKey>?, all: Boolean, practice: () -> Unit, exam: () -> Unit, close: () -> Unit,
+    scopeLabel: String = if (all) "全部题库" else "${ids.size} 个题库",
+    onOpenScopePicker: (() -> Unit)? = null,
+    onOpenWeaknessDiagnosis: (() -> Unit)? = null) {
     val records = Quiz.studyRecords.toList()
     val sessions = remember(records,ids,keys,all) { studySessions(records,ids,keys,all) }
     val sources = remember(pool) { pool.associateBy { it.bankId to it.question.id } }
-    var tab by rememberSaveable { mutableStateOf(when(entry){2 -> 2; 3 -> 1; in 10..14 -> 3; else -> 0}) }
+    var tab by rememberSaveable { mutableStateOf(when(entry){2 -> 2; 3 -> 1; 4, in 10..14 -> 3; else -> 0}) }
     var mode by rememberSaveable { mutableStateOf(if(entry == 1) 1 else 0) }
-    var category by rememberSaveable { mutableStateOf(entry-10) }
+    var category by rememberSaveable { mutableStateOf(if (entry in 10..14) entry - 10 else -1) }
     var days by rememberSaveable { mutableStateOf(3) }
     var first by rememberSaveable { mutableStateOf("") }
     var last by rememberSaveable { mutableStateOf("") }
@@ -167,6 +97,8 @@ internal fun StudyReport(entry: Int, pool: List<PracticeQuestionSource>, groups:
     var position by rememberSaveable { mutableStateOf(0) }
     var profile by remember { mutableStateOf<StudyKey?>(null) }
     var sessionId by rememberSaveable { mutableStateOf("") }
+    var reviewOnlyWrong by rememberSaveable(sessionId) { mutableStateOf(false) }
+    var reviewSortByTime by rememberSaveable(sessionId) { mutableStateOf(true) }
     var band by rememberSaveable { mutableStateOf(-1) }
     var classification by rememberSaveable { mutableStateOf(0) }
     var sorting by rememberSaveable { mutableStateOf(0) }
@@ -222,7 +154,6 @@ internal fun StudyReport(entry: Int, pool: List<PracticeQuestionSource>, groups:
             dismissButton = { TextButton({ retry = false }) { Text("取消") } })
     }
     val title = when { key != null -> "单题学习档案"; session != null -> if (session.record.isExamRecord) "考试复盘" else "练习复盘"; else -> "学习详情" }
-    val accent = MaterialTheme.colorScheme.primary
     val context = androidx.compose.ui.platform.LocalContext.current
     fun custom() {
         fun date(start: LocalDate, done: (LocalDate)->Unit) {
@@ -247,252 +178,225 @@ internal fun StudyReport(entry: Int, pool: List<PracticeQuestionSource>, groups:
     LaunchedEffect(sessionId) { nested.scrollToItem(0) }
     LaunchedEffect(key) { profileList.scrollToItem(0) }
     Column(Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title,Modifier.weight(1f),style = MaterialTheme.typography.titleLarge)
-            Text(if (all) "全部题库" else "${ids.size} 个题库",style = MaterialTheme.typography.labelMedium,color = accent)
-        }
+        AnalyticsTopBar(
+            title = title,
+            scopeLabel = scopeLabel,
+            onBack = ::back,
+            onScopeClick = onOpenScopePicker
+        )
         if (key == null && session == null) {
-            Choices(listOf("学习统计","答题效率","考试分析","薄弱分析"),tab) { tab = it; reset() }
+            AnalyticsSegmentedBar(
+                labels = listOf("学习统计", "答题效率", "考试分析", "薄弱分析"),
+                selectedIndex = tab,
+                onSelect = { tab = it; reset() },
+                modifier = Modifier.padding(bottom = 4.dp),
+                testTagPrefix = "study_report_tab"
+            )
         }
-        LazyColumn(state = if (key != null) profileList else if (session != null) nested else list,
-            verticalArrangement = Arrangement.spacedBy(12.dp),contentPadding = PaddingValues(vertical = 12.dp)) {
-            if (key != null) {
+        if (key != null) {
+            LazyColumn(
+                state = profileList,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
                 val history = full[key].orEmpty()
                 val item = sources[key]
-                item { GlassCard {
-                    Text(item?.bankName ?: history.firstOrNull()?.bankName.orEmpty(),color = accent)
-                    Text(item?.question?.question ?: history.firstOrNull()?.result?.question?.question.orEmpty(),style = MaterialTheme.typography.titleMedium)
-                    Values("历次作答" to "${history.size} 次","正确率" to history.accuracy().percent(),"平均用时" to history.mean().sec())
-                    Values("最近用时" to history.firstOrNull()?.ms.sec(),"最长用时" to history.mapNotNull { it.ms }.maxOrNull().sec())
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        train(listOf(key), "单题练习")
+                questionProfileSection(
+                    key = key,
+                    history = history,
+                    source = item,
+                    practiceBusy = Quiz.practiceQuestions.isNotEmpty(),
+                    onTrainSingle = {
                         if (item != null) {
-                            NoteLink(item.bankId, item.question.id)
-                            TextButton({ ask = true }) { Text("问 AI") }
+                            val busy = Quiz.practiceQuestions.isNotEmpty()
+                            if (busy || Quiz.startPracticeSession(
+                                    1,
+                                    setOf(item.question.type),
+                                    sourceItems = listOf(item),
+                                    sourceLabel = "单题练习",
+                                    randomize = false
+                                )
+                            ) practice()
                         }
-                    }
-                } }
-                item { Text("历次作答 · 全部日期",style = MaterialTheme.typography.titleMedium) }
-                if (history.isEmpty()) item { Text("暂无保留的作答记录") }
-                items(history) { hit -> GlassCard(contentPadding = 12.dp) {
-                    ReportLine(hit.record.dateLabel(),"${hit.record.title} · 第 ${hit.position} 题 · ${hit.outcome()}",hit.ms.sec()) {
-                        original(hit.record.id,hit.position)
-                    }
-                } }
-                return@LazyColumn
+                    },
+                    onAskAi = { ask = true },
+                    onOpenOriginal = { id, pos -> original(id, pos) }
+                )
             }
-            if (session != null) {
-                val r = session.record
-                val hits = session.answers
-                val wrong = hits.filter { it.graded && !it.result.correct }
-                val slow = hits.filter { it.ms != null }.sortedByDescending { it.ms }.take(5)
-                item { GlassCard {
-                    Text(r.title,style = MaterialTheme.typography.titleLarge)
-                    Text(r.dateLabel() + if (session.whole) "" else " · 仅当前范围",color = accent)
-                    Values("用时" to session.duration.span(),"正确率" to hits.accuracy().percent(),"得分率" to session.scoreRate.percent())
-                    Values("答错" to "${wrong.size} 题","未答" to "${hits.count { !it.answered }} 题","平均用时" to hits.mean().sec())
-                    TextButton({ original(r.id) }) { Text("查看整场答题详情 ›") }
-                } }
-                item { GlassCard {
-                    Text("题型表现",style = MaterialTheme.typography.titleMedium)
-                    hits.groupBy { it.result.question.type }.forEach { (type, entries) ->
-                        Values(typeLabelForRecord(type) to "${entries.size} 题","正确率" to entries.accuracy().percent(),"用时" to entries.sumOf { it.result.elapsedMs ?: 0L }.span())
-                    }
-                    train(wrong.map { it.key },"重练错题")
-                    train(slow.map { it.key },"重练耗时题")
-                    if (r.isExamRecord && hits.isNotEmpty() && hits.all { it.key in sources }) {
-                        val busy = Quiz.examQuestions.isNotEmpty() && !Quiz.examFinished
-                        OutlinedButton({ if (busy) exam() else retry = true }) { Text(if (busy) "继续当前考试" else "再次考试") }
-                    }
-                } }
-                item { Text("逐题复盘 · 按用时排序",style = MaterialTheme.typography.titleMedium) }
-                items(hits.sortedByDescending { it.ms }) { hit -> GlassCard(contentPadding = 12.dp) {
-                    ReportLine("第 ${hit.position} 题 · ${hit.result.question.question}",hit.outcome(), hit.ms.sec()) { original(r.id,hit.position) }
-                    Box(Modifier.align(Alignment.End)) { HistoryAction { profile = hit.key } }
-                } }
-                return@LazyColumn
+        } else if (session != null) {
+            LazyColumn(
+                state = nested,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
+                sessionReviewSection(
+                    session = session,
+                    sources = sources,
+                    onlyWrong = reviewOnlyWrong,
+                    onToggleOnlyWrong = { reviewOnlyWrong = it },
+                    sortByTime = reviewSortByTime,
+                    onToggleSortByTime = { reviewSortByTime = it },
+                    practiceBusy = Quiz.practiceQuestions.isNotEmpty(),
+                    examBusy = Quiz.examQuestions.isNotEmpty() && !Quiz.examFinished,
+                    onTrain = { items, name ->
+                        val available = items.distinct().mapNotNull { sources[it] }
+                        if (available.isNotEmpty()) {
+                            val busy = Quiz.practiceQuestions.isNotEmpty()
+                            if (busy || Quiz.startPracticeSession(
+                                    available.size,
+                                    available.map { it.question.type }.toSet(),
+                                    sourceItems = available,
+                                    sourceLabel = name,
+                                    randomize = false
+                                )
+                            ) practice()
+                        }
+                    },
+                    onRepeatExam = { retry = true },
+                    onOpenExam = exam,
+                    onOpenOriginal = { id, pos -> original(id, pos) },
+                    onOpenProfile = { profile = it }
+                )
             }
+        } else {
+            LazyColumn(
+                state = list,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(vertical = 12.dp)
+            ) {
             item {
-                Column {
-                    Choices(listOf("今日","近7天","近30天","全部","自定义"),days) {
-                        if (it == 4) custom() else { days = it; reset() }
-                    }
-                    if (days == 4) Text("$first — $last",style = MaterialTheme.typography.bodySmall)
-                    if (tab != 2) Choices(listOf("全部记录","练习","考试"),mode) { mode = it; reset() }
-                }
+                val timeRange = AnalyticsTimeRange.entries.getOrElse(days) { AnalyticsTimeRange.ALL }
+                val recordFilter = AnalyticsRecordFilter.entries.getOrElse(mode) { AnalyticsRecordFilter.ALL }
+                val customStart = first.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                val customEnd = last.takeIf { it.isNotBlank() }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                AnalyticsCompactFilterRow(
+                    selectedRange = timeRange,
+                    onSelectRange = { selected -> days = selected.ordinal; reset() },
+                    onPickCustomDate = ::custom,
+                    customStart = customStart,
+                    customEnd = customEnd,
+                    showModeFilter = tab != 2,
+                    recordFilter = recordFilter,
+                    onSelectRecordFilter = { selected -> mode = selected.ordinal; reset() }
+                )
             }
             if (rows.isEmpty() && tab != 3) {
-                item { GlassCard { Text("当前条件下没有记录，试试切换时间或题库范围。") } }
-                return@LazyColumn
-            }
-            if (tab == 0 || tab == 2) {
-                val exams = rows.count { it.record.isExamRecord }
-                val scores = rows.mapNotNull { it.scoreRate }
-                val calendar = rows.groupingBy { it.day }.eachCount()
-                val streaks = calendar.keys.sorted().fold(mutableListOf<Int>()) { acc, day ->
-                    if (day.minusDays(1) in calendar) acc[acc.lastIndex]++ else acc.add(1)
-                    acc
-                }
-                item { GlassCard {
-                    Text(rows.sumOf { it.duration }.span(),style = MaterialTheme.typography.headlineMedium)
-                    Text("累计学习 · ${rows.size} 场",style = MaterialTheme.typography.bodySmall)
-                    if (tab == 2) Values("考试" to "$exams 次","平均得分率" to scores.takeIf { it.isNotEmpty() }?.average().percent(),"最高得分率" to scores.maxOrNull().percent())
-                    else Values("练习" to "${rows.size-exams} 次","考试" to "$exams 次","学习天数" to "${calendar.size} 天")
-                    Values("累计作答" to "${answers.size} 次","正确率" to answers.accuracy().percent(),"平均用时" to answers.mean().sec())
-                    Text("按保存记录统计，跨库仅计可归属用时。— 表示无有效数据。",style = MaterialTheme.typography.bodySmall)
-                } }
-                item { GlassCard {
-                    Text(if (tab == 2) "考试趋势" else "学习趋势",style = MaterialTheme.typography.titleMedium)
-                    Trend(rows,tab == 2,picked) { picked = if (picked == it) "" else it }
-                } }
-                if (tab == 0) item { GlassCard {
-                    StudyCalendar(calendar,picked) { picked = if (picked == it) "" else it }
-                    Values("累计学习" to "${calendar.size} 天","连续至今" to "${if(today in calendar) streaks.last() else 0} 天",
-                        "最长连续" to "${streaks.maxOrNull() ?: 0} 天")
-                } }
-                val visible = rows.filter { picked.isEmpty() || it.day.toString() == picked }
                 item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${picked.ifEmpty { "学习记录" }} · ${visible.size} 场", Modifier.weight(1f),style = MaterialTheme.typography.titleMedium)
-                        if (picked.isNotEmpty()) TextButton({ picked = "" }) { Text("显示全部") }
+                    if (tab == 2) {
+                        AnalyticsEmptyStateCard(
+                            icon = Icons.AutoMirrored.Rounded.FactCheck,
+                            title = "当前条件下暂无考试记录",
+                            message = "完成模拟考试后，这里会自动统计得分趋势与及格分布。",
+                            actionLabel = "去模拟考试",
+                            onAction = exam
+                        )
+                    } else {
+                        AnalyticsEmptyStateCard(
+                            icon = Icons.Rounded.BarChart,
+                            title = "当前条件下暂无学习记录",
+                            message = "试试切换时间范围或题库范围查看历史数据。",
+                            actionLabel = if (onOpenScopePicker != null) "切换题库范围" else null,
+                            onAction = onOpenScopePicker
+                        )
                     }
                 }
-                items(visible) { row -> GlassCard(contentPadding = 14.dp) {
-                    val r = row.record
-                    ReportLine(r.title.ifBlank { r.bankName } + if (row.whole) "" else " · 部分题库",
-                        "${r.dateLabel()} · ${row.duration.span()} · ${row.answers.count { it.answered }} 题",
-                        if (row.scoreRate != null) "得分 " + row.scoreRate.percent() else "正确 " + row.answers.accuracy().percent()) {
-                        if (row.answers.isEmpty()) original(r.id) else sessionId = r.id
-                    }
-                } }
                 return@LazyColumn
             }
-            val timed = answers.filter { it.ms != null }
-            val attempts = answers.groupBy { it.key }
-            val misses = answers.filter { it.graded && !it.result.correct }
-            val candidates: List<StudyKey>
-            if (tab == 1) {
-                val count = timed.groupingBy { bucket(it.ms!!) }.eachCount()
-                item { GlassCard {
-                    Text("单题作答用时",style = MaterialTheme.typography.titleLarge)
-                    Values("平均" to timed.mean().sec(),"中位数" to timed.medianTime().sec(),"最长" to timed.maxOfOrNull { it.ms!! }.sec())
-                    Text("已计时 ${timed.size} / ${answers.size} 次作答 · 仅统计有计时的已答题",style = MaterialTheme.typography.bodySmall)
-                    buckets.forEachIndexed { i, label ->
-                        val n = count[i] ?: 0
-                        Row(Modifier.fillMaxWidth().height(42.dp).clickable { band = if (band == i) -1 else i; checked.clear() },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(label,Modifier.width(106.dp),style = MaterialTheme.typography.bodyMedium)
-                            LinearProgressIndicator(progress = { n.toFloat()/timed.size.coerceAtLeast(1) },modifier = Modifier.weight(1f).height(8.dp),
-                                color = accent.copy(alpha = if (band < 0 || band == i) 1f else .32f))
-                            Text("  $n 次 ›",style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                } }
-                val medians = timed.groupBy { it.result.question.type }.mapValues { if(it.value.size >= 5) it.value.medianTime() else null }
-                item { GlassCard {
-                    Text("题型用时",style = MaterialTheme.typography.titleMedium)
-                    timed.groupBy { it.result.question.type }.forEach { (type, entries) ->
-                        Values(typeLabelForRecord(type) to "${entries.size} 次","平均" to entries.mean().sec(),"中位数" to entries.medianTime().sec())
-                    }
-                    Text("同题型满 5 次后，按中位用时区分快慢。",style = MaterialTheme.typography.bodySmall)
-                } }
-                item { Column {
-                    Text("耗时排行 · ${buckets.getOrNull(band) ?: "全部用时"}",style = MaterialTheme.typography.titleMedium)
-                    Choices(listOf("全部","答错","答对","慢且错","慢且对","快且错","快且对","反复耗时"),classification) { classification = it; checked.clear() }
-                    Choices(listOf("单次最长","平均最长","累计最长","错误最多","最近作答"),sorting) { sorting = it }
-                } }
-                val filtered = timed.filter {
-                    val median = medians[it.result.question.type]
-                    (band < 0 || bucket(it.ms!!) == band) && when(classification) {
-                        0 -> true
-                        7 -> median != null && it.ms!! > median
-                        else -> it.graded && it.result.correct == (classification % 2 == 0) &&
-                            (classification <= 2 || median != null && (it.ms!! > median) == (classification <= 4))
-                    }
-                }.groupBy { it.key }.filterValues { classification != 7 || it.size >= 2 }
-                fun rank(hits: List<Attempt>) = when(sorting) {
-                    1 -> hits.mean()!!.toLong()
-                    2 -> hits.sumOf { it.ms!! }
-                    3 -> hits.count { it.graded && !it.result.correct }.toLong()
-                    4 -> hits.first().record.timestamp
-                    else -> hits.maxOf { it.ms!! }
-                }
-                candidates = filtered.keys.sortedByDescending { rank(filtered.getValue(it)) }
-                item { train(candidates.take(5),"重练前 5 名".takeIf { candidates.size >= 5 } ?: "重练耗时题") }
-                itemsIndexed(candidates) { i,k ->
-                    val hits = filtered.getValue(k)
-                    val hit = if (sorting == 4) hits.first() else hits.maxBy { it.ms!! }
-                    GlassCard(contentPadding = 14.dp) {
-                        ReportLine("${i+1}  ${hit.result.question.question}", "${hit.bankName} · ${hits.size} 次 · ${hit.outcome()}",
-                            when(sorting) { 3 -> "${rank(hits)} 错"; 4 -> hit.ms.sec(); else -> rank(hits).sec() }) { profile = k }
-                        TextButton({ original(hit.record.id,hit.position) }) { Text("查看原题 · ${hit.record.dateLabel()} ›") }
-                    }
-                }
-            } else {
-                val repeats = answers.repeatResults()
-                val names = Quiz.banks.associateBy { it.id }
-                fun section(k: StudyKey): String {
-                    val bank = names[k.first]
-                    val q = sources[k]?.question ?: attempts[k]?.firstOrNull()?.result?.question
-                    val name = bank?.name ?: attempts[k]?.firstOrNull()?.bankName.orEmpty()
-                    return when(group) {
-                        1 -> name + " · " + (bank?.chapters?.find { it.id == q?.chapterId }?.title ?: "未分章节")
-                        2 -> q?.type?.let { typeLabelForRecord(it) }.orEmpty()
-                        else -> name
-                    }
-                }
-                item { GlassCard {
-                    Text("错后再答",style = MaterialTheme.typography.titleMedium)
-                    Values("错题数" to "${misses.distinctBy { it.key }.size} 题","再答正确率" to repeats.accuracy().percent(),
-                        "重复错误率" to repeats.accuracy()?.let { 100-it }.percent())
-                    Text("统计所选时期内答错后下一次已判分的作答，共 ${repeats.size} 次。",style = MaterialTheme.typography.bodySmall)
-                } }
-                item { Column {
-                    Text("表现对比",style = MaterialTheme.typography.titleMedium)
-                    Choices(listOf("题库","章节","题型"),group) { group = it; segment = ""; checked.clear() }
-                } }
-                val parts = answers.groupBy { section(it.key) }.entries.sortedBy { it.value.accuracy() ?: 101.0 }
-                items(parts) { (name,hits) -> GlassCard(contentPadding = 12.dp) {
-                    ReportLine(if (segment == name) "✓ $name" else name,"作答 ${hits.size} 次 · 错 ${hits.count { it.graded && !it.result.correct }} 次",hits.accuracy().percent()) {
-                        segment = if (segment == name) "" else name; checked.clear()
-                    }
-                } }
-                item { Column {
-                    Text(segment.ifEmpty { "题目明细" },style = MaterialTheme.typography.titleMedium)
-                    Choices(listOf("高频错题","连续答错","错后仍错","收藏错题","全部题目"),if (category < 0) weak else -1) { weak = it; category = -1; checked.clear() }
-                    Choices(categories,category) { category = it; checked.clear() }
-                    if (category >= 0) Text("按当前题目状态列出，作答数据依照上方筛选。",style = MaterialTheme.typography.bodySmall)
-                } }
-                val wrongCounts = misses.groupingBy { it.key }.eachCount()
-                val stars = Quiz.favoriteQuestions.map { it.bankId to it.question.id }.toSet()
-                val base = if (category >= 0) groups[category] else when (weak) {
-                    1 -> attempts.filterValues { hits -> hits.filter { it.graded }.take(2).count { !it.result.correct } == 2 }.keys
-                    2 -> repeats.filter { !it.result.correct }.map { it.key }.toSet()
-                    3 -> stars.intersect(wrongCounts.keys)
-                    4 -> sources.keys
-                    else -> wrongCounts.keys
-                }
-                candidates = base.filter { segment.isEmpty() || section(it) == segment }.sortedByDescending { wrongCounts[it] ?: 0 }
-                stickyHeader {
-                    Surface(Modifier.fillMaxWidth(),color = MaterialTheme.colorScheme.background) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            train(checked.ifEmpty { candidates.take(20) },if (checked.isEmpty()) "专项练习" else "练习所选")
-                            if (checked.isNotEmpty()) TextButton({ checked.clear() }) { Text("清空选择") }
-                        }
-                    }
-                }
-                items(candidates) { k ->
-                    val hits = attempts[k].orEmpty()
-                    GlassCard(contentPadding = 12.dp) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (k in sources) Checkbox(k in checked,{ if(it) checked.add(k) else checked.remove(k) })
-                            ReportLine(sources[k]?.question?.question ?: hits.firstOrNull()?.result?.question?.question.orEmpty(),
-                                "${sources[k]?.bankName.orEmpty()} · 作答 ${hits.size} 次 · 错 ${wrongCounts[k] ?: 0} 次",hits.accuracy().percent()) { profile = k }
-                        }
-                    }
-                }
+            if (tab == 0) {
+                studyStatsSection(
+                    rows = rows,
+                    answers = answers,
+                    pickedDay = picked,
+                    onPickDay = { picked = it },
+                    onOpenSession = { row ->
+                        if (row.answers.isEmpty()) original(row.record.id) else sessionId = row.record.id
+                    },
+                    today = today
+                )
+                return@LazyColumn
             }
-            if (candidates.isEmpty()) item { GlassCard { Text("当前条件下没有匹配的题目") } }
+            if (tab == 2) {
+                examAnalysisSection(
+                    rows = rows,
+                    pickedDay = picked,
+                    onPickDay = { picked = it },
+                    onOpenSession = { row ->
+                        if (row.answers.isEmpty()) original(row.record.id) else sessionId = row.record.id
+                    }
+                )
+                return@LazyColumn
+            }
+            if (tab == 1) {
+                answerEfficiencySection(
+                    answers = answers,
+                    sources = sources,
+                    band = band,
+                    onSelectBand = { band = it; checked.clear() },
+                    classification = classification,
+                    onSelectClassification = { classification = it; checked.clear() },
+                    sorting = sorting,
+                    onSelectSorting = { sorting = it },
+                    checked = checked,
+                    onToggleCheck = { k, isChecked -> if (isChecked) checked.add(k) else checked.remove(k) },
+                    onClearChecked = { checked.clear() },
+                    practiceBusy = Quiz.practiceQuestions.isNotEmpty(),
+                    onTrain = { items, name ->
+                        val available = items.distinct().mapNotNull { sources[it] }
+                        if (available.isNotEmpty()) {
+                            val busy = Quiz.practiceQuestions.isNotEmpty()
+                            if (busy || Quiz.startPracticeSession(
+                                    available.size,
+                                    available.map { it.question.type }.toSet(),
+                                    sourceItems = available,
+                                    sourceLabel = name,
+                                    randomize = false
+                                )
+                            ) practice()
+                        }
+                    },
+                    onOpenProfile = { profile = it },
+                    onOpenOriginal = { id, pos -> original(id, pos) }
+                )
+            } else {
+                weaknessAnalysisSection(
+                    answers = answers,
+                    sources = sources,
+                    groups = groups,
+                    group = group,
+                    onSelectGroup = { group = it; segment = ""; checked.clear() },
+                    segment = segment,
+                    onSelectSegment = { segment = it; checked.clear() },
+                    weak = weak,
+                    onSelectWeak = { weak = it; category = -1; checked.clear() },
+                    category = category,
+                    onSelectCategory = { category = it; checked.clear() },
+                    checked = checked,
+                    onToggleCheck = { k, isChecked -> if (isChecked) checked.add(k) else checked.remove(k) },
+                    onSelectTop = { top ->
+                        checked.clear()
+                        checked.addAll(top)
+                    },
+                    onClearChecked = { checked.clear() },
+                    practiceBusy = Quiz.practiceQuestions.isNotEmpty(),
+                    onTrain = { items, name ->
+                        val available = items.distinct().mapNotNull { sources[it] }
+                        if (available.isNotEmpty()) {
+                            val busy = Quiz.practiceQuestions.isNotEmpty()
+                            if (busy || Quiz.startPracticeSession(
+                                    available.size,
+                                    available.map { it.question.type }.toSet(),
+                                    sourceItems = available,
+                                    sourceLabel = name,
+                                    randomize = false
+                                )
+                            ) practice()
+                        }
+                    },
+                    onOpenProfile = { profile = it },
+                    onOpenWeaknessDiagnosis = onOpenWeaknessDiagnosis
+                )
+            }
+            }
         }
     }
 }
@@ -546,18 +450,79 @@ private fun HistoryLink(bank: String?, questionId: String) {
         studySessions(Quiz.studyRecords, setOf(bank), setOf(bank to questionId), false)
             .flatMap { it.answers }.filter { it.answered }
     }
-    AlertDialog(onDismissRequest = { open = false }, title = { Text("单题学习档案") }, text = {
-        Column {
-            Values("作答" to "${hits.size} 次","正确率" to hits.accuracy().percent(),"平均" to hits.mean().sec())
-            NoteLink(bank, questionId, expanded = true)
-            if (hits.isEmpty()) Text("暂无保留的作答记录")
-            LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(hits) { h ->
-                    var expanded by remember { mutableStateOf(false) }
-                    ReportLine(h.record.dateLabel(),"${h.record.source} · ${h.outcome()}",h.ms.sec()) { expanded = !expanded }
-                    if (expanded) Text("作答  ${(h.result.userAnswer+h.result.userBlankAnswers).joinToString(" / ")}\n答案  ${h.result.answerText}")
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text("单题学习档案", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val acc = hits.accuracy()
+                AnalyticsMetricGrid(
+                    items = listOf(
+                        AnalyticsMetricItem("作答", "${hits.size} 次"),
+                        AnalyticsMetricItem("正确率", acc.percent(), analyticsAccuracyColor(acc)),
+                        AnalyticsMetricItem("平均", hits.mean().sec())
+                    ),
+                    columns = 3
+                )
+                NoteLink(bank, questionId, expanded = true)
+                if (hits.isEmpty()) {
+                    Text("暂无保留的作答记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(hits) { h ->
+                            var expanded by remember { mutableStateOf(false) }
+                            val statusColor = when {
+                                !h.graded -> MaterialTheme.colorScheme.onSurfaceVariant
+                                h.result.correct -> ShirohaColors.StateSuccess
+                                else -> ShirohaColors.StateDanger
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expanded = !expanded },
+                                shape = RoundedCornerShape(ShirohaRadius.Sm),
+                                color = ShirohaColors.CardMuted,
+                                border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineSoft)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = h.record.dateLabel(),
+                                            modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        AnalyticsBadge(text = h.outcome(), color = statusColor)
+                                        Text(
+                                            text = h.ms.sec(),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (expanded) {
+                                        Text(
+                                            text = "来源：${h.record.source}\n作答：${(h.result.userAnswer + h.result.userBlankAnswers).joinToString(" / ").ifBlank { "未作答" }}\n答案：${h.result.answerText}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
-        }
-    }, confirmButton = { TextButton({ open = false }) { Text("关闭") } })
+        },
+        confirmButton = { TextButton({ open = false }) { Text("关闭") } }
+    )
 }
